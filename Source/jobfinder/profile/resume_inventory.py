@@ -10,7 +10,7 @@ from jobfinder.daily_storage import default_project_root
 
 
 DOCUMENT_SUFFIXES = {".md", ".txt", ".docx", ".pdf", ".rtf", ".doc"}
-SKIP_DIRECTORIES = {".git", "data", "__pycache__", ".venv", "node_modules", ".cursor"}
+SKIP_DIRECTORIES = {".git", "data", "__pycache__", ".venv", "node_modules", ".cursor", "Jobs Applied"}
 
 
 @dataclass(frozen=True)

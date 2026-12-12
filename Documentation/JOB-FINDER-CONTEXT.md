@@ -1,17 +1,180 @@
 # Job Finder Project Context
 
-Audit date: 2026-11-29. Milestone 0 and Milestone 1 notes were added the same day.  
+Audit date: 2026-11-29. Milestone 0 and Milestone 1 notes were added the same day. Current status was updated on 2026-12-11.  
 Baseline commit: `93aa6056008bbef1382c6ee9ee196fad8ef71d5a` on `main`.  
 Working tree at the original audit: clean. After the audit, the architecture proposal, this context file, Milestone 0 documentation, `.gitignore`, and the Milestone 1 career profile package are uncommitted. Discovery ranking source is unchanged.  
 The approved plan is `Documentation/JOB-FINDER-ARCHITECTURE-PROPOSAL.md`. Milestone status is `Documentation/Progress.md`.
 
 Scope of verification: repository files, local JSON databases, and the local unit-test suite. No live job-board, company-site, Remotive, Bing, or model-provider requests were made for this audit.
 
+## Current status — 2026-12-11
+
+Job Finder is a local Python 3.11 command-line program with an empty dependency list. HTTP uses the standard library. There is no account system, scheduler, or model client. Automatic job application is out of scope.
+
+Milestone 0 is accepted. Milestone 1, the career profile, is implemented and has completed final technical review. The recommendation is ready for Phillip's technical acceptance decision. Candidate evidence approval is a separate decision and has not been granted. The remaining resume-intelligence work is split into application functionality and production provider workstreams. The working tree has not been committed.
+
+`Documentation/current-resume.md` is the only resume in the repository. It is read-only. Generators, imports, and the results page must not write it.
+
+### Saved data
+
+| Store | Path | What it holds |
+| --- | --- | --- |
+| Master resume | `Documentation/current-resume.md` | Hand-written resume. Discovery ranking still reads this file as keyword text. |
+| Career profile | `data/jobfinder.sqlite3` | Imported employment, experience, technologies, and verification. Private and gitignored. |
+| Board jobs | `data/job-board.sqlite3` | The job list shown by the results page. Private and gitignored. |
+| Discovery JSON | `Job Database/01` through `04` | Stage files. Company-career commands still read these. Stage 1 does not keep full job descriptions. |
+
+The career profile was imported from the master resume and has not been bulk-approved. Rows with status `supported_by_master_resume` are not eligible for a generated resume until the candidate confirms them. A career-wide skill is not evidence of work at a named employer. The real profile must not be bulk-approved unless the candidate explicitly authorizes that command.
+
+The board-job database was filled from `Job Database/01-job-board-results/jobs.json` (70 jobs). Refresh merges new matches into this database and still updates the stage 1 JSON file so the company-career commands keep working.
+
+### Results page
+
+Start it from the `Source` directory in a normal terminal:
+
+```powershell
+python -m jobfinder.cli ui
+```
+
+Open `http://127.0.0.1:8765/`. Leave that process running. Refresh has to run in a process the user starts.
+
+Refresh scans these boards, in order, five results pages deep:
+
+1. Built In
+2. Dice
+3. Indeed
+4. LinkedIn Jobs
+5. ZipRecruiter
+6. Monster
+
+If one board asks for a login, that board is skipped and the others continue. The scan does not log in, store credentials, or apply. Wellfound stays on the login-required list. The other names in `Documentation/job-board-sites-no-auth.md` have no scanner.
+
+The page lists saved jobs newest posted date first. The Posted column is the date on the origin posting, displayed as `M-DD-YYYY`, for example `8-19-2026`. Jobs with no posted date stay at the bottom. The Source column is the board in the application link, such as Greenhouse or Dice, not only the board that was scanned. Rank and classification are not shown.
+
+Duplicates are one row per company and title. Punctuation, `Inc`/`LLC`, and `.NET` versus `dotnet` do not make a second row. The kept copy prefers a more direct application link, then a higher keyword rank. Refresh does not delete jobs that were absent from the latest scan.
+
+Keyword rank is overlap with the markdown skill and resume notes. It is not an employer ATS score and it is not a tailored-resume match.
+
+### Resume intelligence
+
+Section 21 of `Documentation/JOB-FINDER-ARCHITECTURE-PROPOSAL.md` is approved, including R0 through R7. R0 has started and has one successful no-SDK-sandbox synthetic run. Windows Python 3.11.0 with `cursor-sdk` 1.6.0 fails during SDK bridge startup with `AttributeError: module 'os' has no attribute 'get_blocking'`. Phillip then established the dedicated `PersonalDev` WSL environment: Ubuntu 24.04.5 LTS, user `aliendev`, Python 3.12.3, venv `/home/aliendev/.venvs/jobfinder-cursor`, SDK 1.6.0, repository `/mnt/c/Development/Personal Dev/jobfinder`, and a session-scoped API key. The SILAC WSL distribution must remain untouched. In `PersonalDev`, the bridge error no longer occurs. A restricted personal API key returned HTTP 403, `PermissionDeniedError`, and `SDK_ERROR_CODE_ROLE_FORBIDDEN`; a temporary all-permissions personal key successfully authenticated and listed 58 models. The first synthetic attempt requested SDK sandboxing and failed with `BadRequestError` because local SDK sandboxing is not supported in the environment. A separately approved run without SDK sandboxing finished and returned valid JSON using synthetic data only. No career data was sent.
+
+Accepted shape: Resume column on the existing results page; persistent requests; Cursor behind a provider interface after R0; resume data in `data/jobfinder.sqlite3`; JSON canonical, Markdown rendered from it; approved PDF blobs with SHA-256; DOCX on demand; no permanent resume files; explicit approval; read-only master resume; two automatic refinement passes; one worker. `/apply-for-job` stays separate.
+
+The board list still collapses company plus title into `dedupe_key` and then deletes and reinserts every row. Resume identity is the normalized application URL captured when the request is created. `dedupe_key` is only a hint back to the current board row. Discovery is not being redesigned. A posting that merge already dropped is not recoverable as its own requisition.
+
+The local agent's working directory is a temporary folder with that operation's payload only. Documented SDK controls are `tools=[]` and a tool deny list. Prompt text is not a sandbox. R0 must observe those controls on this Windows machine before real career data is sent.
+
+Cursor 3.34.8 is installed on Windows. SDK interface inspection confirms `AgentOptions.tools`, `AgentOptions.disallowed_tools`, `LocalAgentOptions.sandbox_options`, `ModelSelection`, and `ModelParameterValue`. Model discovery found `grok-4.7` with `context` (`256k`, `500k`), `reasoning_effort` (`low`, `medium`, `high`, `xhigh`), and `fast` (`false`, `true`). The synthetic config was `grok-4.7`, `context=256k`, `reasoning_effort=high`, `fast=false`. The run reported 10,586 total tokens, 4,574 reasoning tokens, and 68.447 seconds. `agent.get_usage()` returned zero cost and zero tokens, which is inconclusive because the run result reported token usage. The temporary directory was removed. The original `tool_activity_detected=True` flag was broad substring matching over serialized transcript text; it is not proof of tool execution, and detailed transcript evidence was not retained. Offline structured tool-event tests pass. R0-A connectivity is accepted. R0-B functional feasibility is accepted for synthetic testing. R0-C production security is in progress and not accepted. R1 is not authorized.
+
+M1 is still awaiting final review. Closing it does not include bulk approval. Imported rows stay `supported_by_master_resume` and are not generation evidence. Career-wide skills, employer-specific experience, candidate-confirmed rows, and unresolved-scope rows stay distinct.
+
+Email and LinkedIn can be stored in `contact_details` and `profile_links`. The CLI cannot insert or confirm either value today. They must not be invented. Phone is omitted. The header stays empty until those two confirmed rows exist.
+
+R0-C production isolation is organized as R0-C.1 Docker runtime/offline isolation, R0-C.2 trusted builds and synthetic credential handling, R0-C.3A controlled network egress, R0-C.3B containerized Cursor validation, and R0-C.4 final production security and operational acceptance. R0-C.1 and R0-C.2 are accepted. R0-C.3A is accepted for synthetic testing. R0-C.3B HTTPS preparation is accepted. R0-C.3B live non-inference connectivity validation was authorized and executed once. R0-C.3B synthetic inference is not authorized.
+
+R0-C.1 validated the preferred container-provider design with Docker Desktop already installed. Docker Desktop was started for the validation, Docker CLI 28.0.1 and Compose v2.33.1 are available, the current context is `desktop-linux`, and the Linux engine is Docker Desktop 4.39.0 / Engine 28.0.1. Windows-hosted Python can communicate with Docker through subprocess calls to the Windows Docker CLI. `PersonalDev` Docker integration is not needed for this architecture and was not enabled. The SILAC `Ubuntu` WSL distribution was not accessed.
+
+The offline proof of concept lives under `Source/jobfinder/ai/providers/isolated_cursor/` and is not integrated into the UI. It builds a Python 3.12 Linux provider image with `cursor-sdk` 1.6.0, runs as user `10001:10001`, reads JSON from stdin, writes one structured JSON response to stdout, and writes sanitized diagnostics to stderr. It performs deterministic offline operations only; it does not authenticate, discover models, run inference, transmit candidate data, read application databases, or generate resumes.
+
+R0-C.1 Docker controls verified by tests: `--network none`, no host filesystem mounts, no Docker socket mount, no repository/database/master-resume mounts, `--read-only`, tmpfs at `/tmp` and `/run`, `--cap-drop ALL`, `--security-opt no-new-privileges`, non-root user, `--cpus 0.50`, `--memory 128m`, `--pids-limit 64`, and host-enforced subprocess timeouts. Runtime probes observed UID/GID `10001`, zero effective/permitted capabilities, `NoNewPrivs=1`, `Seccomp=2`, denied root writes, allowed `/tmp` writes, no outbound TCP under offline networking, inaccessible synthetic host canaries, and successful SDK import. Docker inspect also showed no bind mounts. The direct PyPI image build failed because the container could not validate PyPI TLS in this environment, so the passing R0-C.1 test image used a host-vendored copy of the already installed pinned SDK. That package trust/build issue remains unresolved for production.
+
+The preferred production provider remains an ephemeral Linux container invoked by Job Finder with JSON over stdin/stdout. The container should receive only the operation payload, avoid host mounts, avoid database/repository/master-resume access, avoid the Docker socket, use resource/time limits, and return structured JSON for application-side validation. Docker default networking is not an outbound restriction; network allowlisting remains unresolved for R0-C.3/R0-C.4. Credentials must not be baked into images or passed on command lines. The current all-permissions key is temporary and not a production credential.
+
+R0-C.2 determined that the direct Docker `pip install cursor-sdk==1.6.0` failure is caused by Norton Web/Mail Shield TLS inspection. Windows trusts the Norton root and host Python can validate the presented PyPI certificate; the Linux container does not trust that root and correctly rejects the chain. No TLS bypass, unverified CA installation, Docker Desktop proxy change, or host trust change was made.
+
+The trusted build path now uses a verified Linux wheelhouse instead of copying packages from an existing Python installation. Wheels are downloaded with host TLS validation, checked against PyPI SHA-256 digests, stored under gitignored `data/r0c2-wheelhouse/`, and installed in Docker with `--no-index --require-hashes`. The tracked lock file is `Source/jobfinder/ai/providers/isolated_cursor/requirements.lock`.
+
+Credential architecture now prefers Windows Credential Manager for production storage and a separate stdin credential envelope for ephemeral container delivery. Synthetic tests verified that stdin delivery does not expose the canary in stdout, stderr, structured responses, timeout reports, Docker config, or image history. A deliberate env-var injection test confirmed Docker inspect exposes environment credentials, so env injection is not preferred. This protects against ordinary application/log/config leakage, not against Docker or host administrators.
+
+R0-C.2 network validation keeps `--network none` as the deny-all baseline. Tests show direct outbound TCP and DNS fail in the provider container. SDK docs support custom HTTP clients and proxies, but no complete Cursor endpoint allowlist was found. The recommended future network architecture is a Docker internal network with a controlled egress gateway/proxy that enforces an allowlist; Docker default bridge networking is not a restriction.
+
+`Seccomp=2` means the provider process is in Linux seccomp filter mode. The exact policy is not identified by `/proc/self/status`, and Docker inspect does not name a custom seccomp profile. Treat this as evidence of an active filter, not proof that the policy is sufficient.
+
+R0-C.3A implements the controlled egress proof of concept with a Docker internal network and a dedicated gateway container. The provider attaches only to the internal network. The gateway attaches to the internal network and a separate egress network, enforces an exact `host:port` allowlist before DNS/connect, denies CONNECT tunneling, and logs sanitized request metadata. Synthetic tests verified allowed gateway traffic, denied non-allowlisted traffic, failed direct bypass attempts, DNS isolation, gateway failure behavior, concurrent requests, and cleanup.
+
+The provider base image is pinned to `python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64`. The trusted build remains wheelhouse plus `--require-hashes`; the host-vendored SDK path is only a diagnostic fallback.
+
+Cursor endpoint requirements remain incomplete without a live request. Docs cover API keys, model listing, agent creation/execution, cancellation, usage, and custom HTTP proxy support, but no full endpoint allowlist was found in docs or static SDK inspection. R0-C.3B should discover endpoints with a synthetic credential and fail-closed gateway logging, not with unrestricted bridge networking.
+
+The resume inventory regression was corrected: generated `Jobs Applied/` artifacts are excluded from inventory, and the test now uses a temporary fixture root. Existing generated application records and the master resume were not modified.
+
+R0-C.3B preparation found that denying CONNECT is too restrictive for likely HTTPS proxy compatibility. The gateway now supports CONNECT only for exact allowlisted `host:port` targets, rejects IP-literal targets and unapproved ports, validates resolved addresses before connection, and keeps TLS end-to-end. Synthetic HTTPS tests verified success with a trusted per-request test CA and failure without that CA. This proves the gateway can support narrowly restricted HTTPS tunneling; it does not prove Cursor SDK bridge compatibility.
+
+SDK docs show Python SDK support for custom `httpx` clients and proxy configuration. Static SDK inspection shows the Python bridge subprocess inherits environment variables and the bundled bridge includes Undici proxy and WebSocket primitives. It does not prove the bridge honors `HTTP_PROXY`/`HTTPS_PROXY` for all remote Cursor traffic or reveal complete Cursor/Grok Build endpoint hostnames. The initial runtime endpoint allowlist remains empty/fail-closed until a separately authorized live connectivity test records sanitized denied destinations.
+
+The proposed first live connectivity test is non-inference: trusted provider image, controlled gateway, stdin credential envelope, `Cursor.me()`, `Cursor.models.list()`, selected model configuration availability, sanitized gateway decisions, credential redaction, and cleanup. If a destination is denied, the test stops for review rather than opening unrestricted egress.
+
+The first live connectivity run was executed from Windows PowerShell with the Windows Docker CLI. A WSL attempt failed before any live request because Docker CLI integration is unavailable in the `PersonalDev` distro; no WSL or Docker Desktop setting was changed. The Windows run used the trusted wheelhouse image, stdin credential envelope, internal provider network, controlled gateway, `api2.cursor.sh:443` allowlist, 1 CPU, 512 MB memory, and pids limit 128. The SDK bridge initialized, but the SDK returned `InternalServerError` with code `internal` and status `500` before authentication or model discovery could be verified. The gateway recorded no CONNECT allow/deny decisions, so this run does not prove that the SDK bridge honored the configured proxy environment. Credential redaction passed, and no live containers or networks remained after cleanup. No automatic retry was performed.
+
+R0-C.3B live connectivity is not accepted. A focused offline diagnostic found that the Python SDK launches the vendored bridge with `subprocess.Popen()`, communicates with it over local HTTP Connect RPCs, and copies the provider process environment into the bridge subprocess. The bridge launches successfully under the hardened container with 1 CPU, 512 MB memory, and pids limit 128. Sanitized `/proc/<bridge-pid>/environ` inspection confirmed uppercase and lowercase proxy variables reach the bridge process. The provider can resolve and connect to the gateway, and existing synthetic HTTPS tests prove the gateway can tunnel allowlisted HTTPS. Gateway instrumentation now logs sanitized CONNECT, HTTP, and parse-error decisions.
+
+The most likely failure origin is the local bridge or bridge-to-Cursor networking path, not Docker runtime restrictions or gateway reachability. Static inspection identified `https://api2.cursor.sh` as the normalized API endpoint but did not prove supported `HTTP_PROXY`/`HTTPS_PROXY` handling for bridge-to-Cursor traffic. Because the previous live run produced no gateway decisions before the SDK returned 500, the 500 must not be assumed to be a remote Cursor service response.
+
+The prepared next diagnostic, not executed, is one approval-gated live non-inference run with lowercase and uppercase proxy variables, `NO_PROXY`/`no_proxy` limited to loopback, `CURSOR_SDK_LOG=debug`, stdin credential envelope, the same `api2.cursor.sh:443` allowlist, and pre-write credential redaction of diagnostic artifacts.
+
+The final targeted diagnostic command was authorized and run from Windows PowerShell, but it stopped before build/container/live SDK execution because Docker Desktop's Linux engine pipe was unavailable. Docker client 28.0.1 was present, but the server was not reachable. The trusted image build did not start, no provider or gateway container started, and no `Cursor.me()` or `Cursor.models.list()` call was executed. Credential redaction passed for the sanitized setup-failure artifact. Docker Desktop was not started or reconfigured, and no retry was performed.
+
+After review, Docker Desktop startup and one replacement diagnostic were authorized. Docker readiness succeeded with Docker client/server 28.0.1, `desktop-linux`, and a Linux engine. The trusted provider image built from the verified wheelhouse before the credential prompt. The replacement run used `--bridge-debug`, lowercase and uppercase proxy variables, loopback-only `NO_PROXY`, the `api2.cursor.sh:443` allowlist, the stdin credential envelope, 1 CPU, 512 MB memory, and pids limit 128. The bridge initialized and SDK debug output recorded one Python-to-bridge unary `sdk.v1.SdkCursorService/Me` attempt. The SDK returned `InternalServerError`, code `internal`, status `500`, not retryable, with no request id. `Cursor.models.list()` was not reached. The gateway recorded no CONNECT, HTTP, or parse-error decisions. Credential redaction and cleanup passed.
+
+R0-C.3B live connectivity remains failed and is not accepted. Per the stopping condition, further Cursor SDK integration work in this gateway/proxy design is suspended. Cursor SDK should only be reconsidered if a supported bridge-to-Cursor proxy configuration is documented or provided. The accepted next provider direction is direct model API evaluation, with xAI direct API and `grok-4.7` as the preferred first production provider candidate. OpenAI and Anthropic remain alternatives. Do not create API credentials, purchase credits, or make live provider requests until a later approval.
+
+The architectural stopping condition has now been accepted. Cursor SDK provider integration is suspended. This is not a finding that Cursor SDK is universally defective; it means supported bridge-to-Cursor connectivity through Job Finder's enforced gateway architecture was not demonstrated.
+
+The isolated Cursor implementation remains preserved under `Source/jobfinder/ai/providers/isolated_cursor/`. Reusable pieces include the provider envelope, stdin credential envelope, redaction checks, verified wheelhouse build, container hardening, controlled gateway, synthetic network tests, cleanup handling, and Docker preflight findings. Cursor-specific pieces include `cursor-sdk`, bridge diagnostics, Cursor SDK operations, and Grok model catalog handling.
+
+The roadmap is split into two workstreams. Workstream A is application functionality: M1 final acceptance, R1 job description acquisition and persistence, R2 requirements extraction, R3 evidence matching and gaps, R4 resume generation framework and versions, R6 simulated screening/refinement framework, and R7 approved document generation. It should use deterministic mock providers and synthetic fixtures when model-shaped responses are needed. Workstream B is production AI provider selection and acceptance, now starting with direct API provider evaluation. Production provider acceptance remains mandatory before real candidate data is transmitted externally.
+
+Direct provider assessment currently favors xAI direct API with `grok-4.7` as the first Workstream B evaluation candidate because it preserves continuity with the successful synthetic Grok run, has official structured-output support, a normal HTTPS API endpoint, OpenAI-compatible Python examples, and low estimated cost. OpenAI GPT-6.2 Sol / GPT-6.1 Terra and Anthropic Claude Sonnet 5.5 are fallback evaluation candidates. Existing ChatGPT, Cursor, Claude, or Grok subscriptions must not be assumed to include direct API usage.
+
+Execution isolation is revised for direct API providers: a Windows-hosted direct HTTPS client behind the provider interface is recommended first, because it is not an autonomous agent and should not have filesystem, shell, database, repository, or tool access. It must still use operation-specific payloads, OS credential storage, explicit endpoint allowlisting, TLS verification, timeouts/cancellation, structured response validation, sanitized diagnostics, application-owned persistence, and human approval. Docker remains available for future providers that execute autonomous code or require process isolation.
+
+Current R0-C.3B validation: focused R0-C tests pass with 24 tests after adding the bridge-runtime diagnostic regression, the full regression suite passes with 121 tests, and cleanup checks found no remaining `jobfinder-r0c3a-*`, `jobfinder-r0c3b-*`, or `jobfinder-r0c3b-live-*` containers or networks.
+
+The sequence is R0, then R1 through R7. R1 waits for final M1 acceptance. Former M2 through M7 are those R milestones, not a second plan. M8 through M10 follow R7.
+
+### M1 technical review — 2026-12-11
+
+The M1 technical review refreshed the canonical report at `data/career-profile-review.md` and ran read-only profile inventory and validation commands. The private profile database is `data/jobfinder.sqlite3`.
+
+Profile inventory:
+
+- Identity: PHILLIP LUNDQUIST.
+- Headline: Senior Software Engineer — Platform Architecture, Cloud Systems, Identity.
+- Employment records: 10.
+- Experience records: 95.
+- Career-wide skills: 26.
+- Imported master-resume records awaiting candidate verification: 71.
+- Candidate-confirmed supplemental records: 24.
+- Candidate-confirmed unresolved-scope records: 4.
+- Rejected records: 0.
+- Contact details: 0.
+- Profile links: 0.
+
+Validation found zero errors and seven informational overlapping-employment findings. Those overlaps need candidate review but are not technical validation failures: PROPAY/IDENTIFIX, IDENTIFIX/PHARMATECHLABS, PHARMATECHLABS/EPISERVER, WAYPATH CONSULTING/WESTERN & SOUTHERN FINANCIAL GROUP, WESTERN & SOUTHERN FINANCIAL GROUP/DUKE ENERGY, DUKE ENERGY/COLLETTE TRAVEL, and COLLETTE TRAVEL/ASEA.
+
+Technical acceptance and candidate evidence approval are separate decisions. Technical acceptance means the profile architecture, persistence, validation, provenance, confirmation mechanisms, and eligibility rules work. Candidate evidence approval means specific claims are factually accurate and authorized for resume generation. The technical review did not approve any imported evidence and did not modify the master resume or production profile database.
+
+Eligibility findings:
+
+- Candidate-confirmed claims are eligible only for their confirmed scopes.
+- Imported `supported_by_master_resume` claims remain ineligible until candidate approval.
+- Career-wide claims are not automatically attributed to individual employers.
+- Unresolved employer attribution remains unresolved.
+- Generated resume artifacts under `Jobs Applied/` are excluded from authoritative resume inventory.
+- Employment discrepancies are not silently resolved.
+
+Contact policy remains primary email plus LinkedIn profile and no telephone number. The current profile schema supports contact details and profile links, but the CLI cannot insert or confirm those rows yet. Contact collection should be a small future implementation step, not an expansion of M1 final technical acceptance.
+
+Full regression on 2026-12-11: `python -m unittest discover -s tests` ran 121 tests, 121 passed, 0 failed, and 0 skipped.
+
+R1 readiness: the approved next application task is manual job-description acquisition and persistence keyed by normalized application URL, including provenance, acquisition timestamp, content hash, version history, a results-page Description action, review/edit flow, and automated validation. R1 does not require a production AI provider.
+
 ## Executive summary
 
 Job Finder is a local Python 3.11 command-line tool that discovers remote software-development jobs, normalizes them, filters them against a markdown skill and exclusion profile, ranks them by keyword overlap, and stores the results as JSON. A separate, older command fetches the public Remotive API into SQLite and applies CLI keyword filters.
 
-A localhost results page lists stage-1 jobs and can rerun the no-auth board scan. There is no account system, no scheduler, and no LLM integration. The Milestone 7 review UI is not built. Discovery still reads the hand-written markdown as keyword lists. Milestone 1 also imports that same file into a private structured career profile. It does not generate resumes, track applications, or keep job-description text after a scan.
+A localhost results page lists board jobs from `data/job-board.sqlite3` and can rerun the no-auth board scan. There is no account system, no scheduler, and no LLM integration. The Milestone 7 review UI is not built. Discovery still reads the hand-written markdown as keyword lists. Milestone 1 also imports that same file into a private structured career profile. It does not generate resumes, track applications, or keep job-description text after a scan. The proposed resume generator is described under Current status above and is not built.
 
 The active discovery workflow is a four-stage JSON pipeline. Stored data was last generated on 2026-08-19: 70 board jobs, 55 verified company homepages, 49 career pages, and 32 company-career jobs. Full descriptions are not in those files. Re-ranking or resume tailoring against the current database is not possible without fetching the source pages again.
 
@@ -65,7 +228,7 @@ Entry points:
 
 - `Source/jobfinder/cli.py` — `main()`, also runnable as `python -m jobfinder.cli` from `Source/`.
 - Console script `jobfinder = jobfinder.cli:main` in `Source/pyproject.toml`, after an editable install. Whether that script is installed on this machine was not checked.
-- There is no web server, `__main__.py` package module, scheduler, Docker file, or CI workflow.
+- `python -m jobfinder.cli ui` serves the local results page. There is no `__main__.py` package module, scheduler, production Docker deployment, or CI workflow. The only Dockerfile is the R0-C.1 offline provider proof of concept under `Source/jobfinder/ai/providers/isolated_cursor/`.
 
 Configuration and environment:
 
@@ -76,7 +239,7 @@ Configuration and environment:
 - Root `.gitignore` added in Milestone 0. It ignores `data/`, `*.sqlite3` and related SQLite sidecars, `.env` files, virtual environments, and Python caches. `!.env.example` remains available for a future example file.
 - Tracked `__pycache__` files under `Source/` are still in the Git index. New untracked bytecode matches the ignore rule. Milestone 0 did not remove the tracked bytecode.
 - No virtual environment directory is present under `Source/`.
-- `data/` is not created. No resume-intelligence database, generated resume, or credential file was added.
+- `data/` exists and is gitignored. It contains `jobfinder.sqlite3` (career profile) and `job-board.sqlite3` (results-page jobs). No generated resume or credential file is stored there.
 - Remote: `origin` `https://github.com/pl-ideas/jobfinder.git`. Push state was not checked.
 
 Naming patterns:
@@ -99,14 +262,14 @@ Legacy, experimental, or unused relative to the CLI:
 
 ## Application architecture
 
-Job Finder is one local process. There is no frontend, backend service, or deployed environment.
+Job Finder is one local process. The results page is served by that process on localhost. There is no separate frontend, backend service, or deployed environment.
 
 | Area | What exists |
 | --- | --- |
 | Language | Python 3.11+. Package version 0.1.0. |
-| UI | CLI, plus `python -m jobfinder.cli ui` at `http://127.0.0.1:8765/`. That page lists stage-1 JSON and refreshes it with the no-auth scan. The Milestone 7 review UI is not built. |
+| UI | CLI, plus `python -m jobfinder.cli ui` at `http://127.0.0.1:8765/`. That page lists `data/job-board.sqlite3` and refreshes it with the no-auth scan. The Milestone 7 review UI is not built. |
 | HTTP | `urllib.request` GET of public pages and the Remotive JSON API. |
-| Persistence | SQLite for `fetch`. JSON files for discovery stages. |
+| Persistence | SQLite for `fetch`, the career profile, and the results-page job list. JSON files remain for discovery stages 1 through 4. |
 | API owned by this app | None. |
 | AuthN / AuthZ | None. Login-gated boards stop with a printed checkpoint. The program does not log in, store cookies, or store tokens. |
 | AI / LLM | None. |

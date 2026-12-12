@@ -15,7 +15,9 @@ The scan order is:
 2. Dice
 3. Indeed
 4. LinkedIn Jobs
-5. Wellfound
+5. ZipRecruiter
+6. Monster
+7. Wellfound
 
 Public boards are processed before login-gated boards. If LinkedIn Jobs, Wellfound, or another source requires authentication, the scanner saves accessible results collected so far, returns an explicit browser-login checkpoint, and does not attempt to log in, bypass controls, save jobs, apply, or mutate account data.
 
@@ -97,7 +99,7 @@ Show the saved stage-1 file in a local page, and run that same scan from a Refre
 python -m jobfinder.cli ui
 ```
 
-The page listens on `http://127.0.0.1:8765/`.
+The page listens on `http://127.0.0.1:8765/` and reads `data\job-board.sqlite3`, not the career-profile database. Its Source column uses the application link, so a Built In listing that applies on Greenhouse is shown as Greenhouse. The saved `source` field remains the board that was scanned.
 
 The command prints progress while it scans: output target, current site, current search term and results page, candidate listing count, detail pages reviewed, collected job counts, dedupe count, and saved JSON path. Use `--quiet` to suppress progress messages. `--search-pages` sets how many results pages to request per search term and defaults to 5. A repeated or empty later page ends that search early. `--limit-per-query` caps detail pages reviewed on each results page.
 

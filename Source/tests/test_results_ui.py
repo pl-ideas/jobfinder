@@ -14,7 +14,20 @@ from jobfinder.daily_jobs import DailyJobRecord
 from jobfinder.daily_storage import merge_and_save_daily_jobs
 from jobfinder.discovery import DailyDiscoveryResult
 from jobfinder.job_board_site_lists import JobBoardSite
-from jobfinder.results_ui import ResultsApp, load_saved_board_results, refresh_saved_board_jobs
+from jobfinder.board_job_store import BoardJobStore
+from jobfinder.results_ui import (
+    RefreshStatus,
+    ResultsApp,
+    SavedBoardResults,
+    format_posted_date,
+    format_usd_salary,
+    load_saved_board_results,
+    sort_jobs_by_posted_date,
+    posting_board_name,
+    refresh_saved_board_jobs,
+    render_results_page,
+    short_location,
+)
 
 
 def _job(company: str, title: str, url: str = "https://example.com/jobs/1") -> DailyJobRecord:
@@ -33,10 +46,9 @@ def _job(company: str, title: str, url: str = "https://example.com/jobs/1") -> D
 
 
 class RefreshFunctionTests(unittest.TestCase):
-    @patch("jobfinder.results_ui.move_site_to_auth_required")
     @patch("jobfinder.results_ui.run_daily_discovery")
     @patch("jobfinder.results_ui.load_no_auth_sites")
-    def test_refresh_uses_the_no_auth_board_scan(self, load_sites, run_discovery, move_site) -> None:
+    def test_refresh_uses_the_no_auth_board_scan(self, load_sites, run_discovery) -> None:
         load_sites.return_value = [JobBoardSite(name="Built In"), JobBoardSite(name="Dice")]
         run_discovery.return_value = DailyDiscoveryResult(
             jobs=[_job("Acme", "Software Engineer")],
@@ -45,19 +57,21 @@ class RefreshFunctionTests(unittest.TestCase):
             authentication_required_sites=["Dice"],
         )
         messages: list[str] = []
-
-        result = refresh_saved_board_jobs(output_dir=Path("database"), progress=messages.append)
+        with TemporaryDirectory() as temporary:
+            output_dir = Path(temporary)
+            result = refresh_saved_board_jobs(output_dir=output_dir, progress=messages.append)
+            saved = BoardJobStore(output_dir / "job-board.sqlite3").list_jobs()
 
         self.assertEqual(result.scanned_sites, ["Built In"])
+        self.assertEqual([job.companyName for job in saved], ["Acme"])
         run_discovery.assert_called_once_with(
-            output_dir=Path("database"),
+            output_dir=output_dir,
             limit_per_query=100,
             search_page_count=5,
             source_names=["Built In", "Dice"],
-            stop_on_authentication_required=True,
+            stop_on_authentication_required=False,
             progress=messages.append,
         )
-        move_site.assert_called_once_with("Dice")
 
 
 class ResultsPageTests(unittest.TestCase):
@@ -176,7 +190,7 @@ class ResultsPageTests(unittest.TestCase):
         results = load_saved_board_results(self.output_dir)
         self.assertEqual(results.jobs, ())
         self.assertIsNone(results.error)
-        self.assertTrue(str(results.path).endswith("01-job-board-results\\jobs.json") or str(results.path).endswith("01-job-board-results/jobs.json"))
+        self.assertTrue(results.path.name == "job-board.sqlite3")
 
     def _serve(self, app: ResultsApp) -> None:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), app.handler_class())
@@ -203,6 +217,132 @@ class ResultsPageTests(unittest.TestCase):
 
     def _unused_refresh(self, **_kwargs):
         raise AssertionError("refresh should not run")
+
+
+class PostingBoardTests(unittest.TestCase):
+    def test_known_boards_come_from_the_application_link(self) -> None:
+        cases = (
+            ("https://job-boards.greenhouse.io/acme/jobs/1", "Greenhouse"),
+            ("https://jobs.ashbyhq.com/acme/1", "Ashby"),
+            ("https://jobs.lever.co/acme/1", "Lever"),
+            ("https://nvidia.wd5.myworkdayjobs.com/en-US/job/1", "Workday"),
+            ("https://www.dice.com/job-detail/1", "Dice"),
+            ("https://www.linkedin.com/jobs/view/1", "LinkedIn"),
+            ("https://builtin.com/job/example/1", "Built In"),
+            ("https://www.ziprecruiter.com/jobs/software-engineer-1", "ZipRecruiter"),
+            ("https://www.monster.com/job-openings/software-engineer-1", "Monster"),
+        )
+        for url, expected in cases:
+            with self.subTest(url=url):
+                self.assertEqual(posting_board_name(_job("Acme", "Software Engineer", url)), expected)
+
+    def test_redirect_uses_the_career_site_inside_the_link(self) -> None:
+        url = (
+            "https://ad.doubleclick.net/ddm/clk/1;2;f"
+            "?https://www.capitalonecareers.com/job/1"
+        )
+        self.assertEqual(posting_board_name(_job("Capital One", "Software Engineer", url)), "capitalonecareers.com")
+
+    def test_page_shows_the_posting_board_instead_of_the_scanned_board(self) -> None:
+        job = _job("Acme", "Software Engineer", "https://job-boards.greenhouse.io/acme/jobs/1")
+        page = render_results_page(
+            SavedBoardResults(Path("jobs.json"), "2026-12-11", (job,)),
+            RefreshStatus(False, "Showing saved results.", (), None, (), (), (), None),
+        )
+        self.assertIn(">Greenhouse<", page)
+        self.assertNotIn(">Built In<", page)
+
+
+class SalaryAndLocationTests(unittest.TestCase):
+    def test_salary_displays_as_us_dollars(self) -> None:
+        self.assertEqual(format_usd_salary("USD 286200 - 359300 YEAR"), "$286,200 -\n$359,300 / annual")
+        self.assertEqual(format_usd_salary("USD 210000 - 210000 YEAR"), "$210,000 / annual")
+        self.assertEqual(format_usd_salary("USD 100 - 200 HOUR"), "$100 -\n$200 / hour")
+        self.assertEqual(format_usd_salary("$60/hr - $100/hr"), "$60 -\n$100 / hour")
+        self.assertEqual(format_usd_salary("$120k - $150k"), "$120,000 -\n$150,000")
+        self.assertEqual(format_usd_salary(None), "")
+        self.assertEqual(format_usd_salary("EUR 100000 YEAR"), "EUR 100000 YEAR")
+
+    def test_location_keeps_the_first_place(self) -> None:
+        self.assertEqual(short_location("McLean, Virginia, USA"), "McLean, VA")
+        self.assertEqual(short_location("Orlando, FL, US"), "Orlando, FL")
+        self.assertEqual(short_location("USA"), "USA")
+        self.assertEqual(short_location("Remote"), "Remote")
+        self.assertEqual(
+            short_location("Texas, USA; Allen, Texas, USA; Illinois, USA"),
+            "TX +2",
+        )
+
+    def test_page_omits_classification_and_shows_dollars(self) -> None:
+        job = _job("Acme", "Software Engineer", "https://example.com/jobs/1")
+        job = DailyJobRecord(
+            companyName=job.companyName,
+            jobTitle=job.jobTitle,
+            jobUrl=job.jobUrl,
+            applicationUrl=job.applicationUrl,
+            source=job.source,
+            location="San Francisco, California, USA",
+            salary="USD 169000 - 240000 YEAR",
+            workMode="remote",
+            classification="INCLUDE",
+            rank=8,
+        )
+        page = render_results_page(
+            SavedBoardResults(Path("jobs.json"), "2026-12-11", (job,)),
+            RefreshStatus(False, "Showing saved results.", (), None, (), (), (), None),
+        )
+        self.assertNotIn(">Classification<", page)
+        self.assertNotIn(">Rank<", page)
+        self.assertIn("$169,000 -<br>$240,000 / annual", page)
+        self.assertIn("width: 16rem", page)
+        self.assertIn("width: 11rem", page)
+        self.assertIn(">San Francisco, CA<", page)
+        self.assertIn('title="San Francisco, California, USA"', page)
+        self.assertIn("th.salary", page)
+        self.assertIn("th.location", page)
+
+
+class PostedDateOrderTests(unittest.TestCase):
+    def test_newest_origin_posted_date_comes_first(self) -> None:
+        older = _job("Old Co", "Older Role")
+        newer = _job("New Co", "Newer Role", "https://example.com/jobs/2")
+        missing = _job("Missing Co", "Undated Role", "https://example.com/jobs/3")
+        ordered = sort_jobs_by_posted_date(
+            (
+                older.__class__(**{**older.__dict__, "datePosted": "2026-08-12"}),
+                newer.__class__(**{**newer.__dict__, "datePosted": "2026-08-19T14:30:53.000Z"}),
+                missing.__class__(**{**missing.__dict__, "datePosted": None}),
+            )
+        )
+        self.assertEqual([job.companyName for job in ordered], ["New Co", "Old Co", "Missing Co"])
+
+    def test_page_shows_the_posted_date_in_that_order(self) -> None:
+        first = DailyJobRecord(
+            companyName="New Co",
+            jobTitle="Newer Role",
+            jobUrl="https://example.com/jobs/2",
+            applicationUrl="https://example.com/jobs/2",
+            source="Dice",
+            datePosted="2026-08-19T14:30:53.000Z",
+        )
+        second = DailyJobRecord(
+            companyName="Old Co",
+            jobTitle="Older Role",
+            jobUrl="https://example.com/jobs/1",
+            applicationUrl="https://example.com/jobs/1",
+            source="Dice",
+            datePosted="2026-08-12",
+        )
+        page = render_results_page(
+            SavedBoardResults(Path("jobs.sqlite3"), "2026-12-11", sort_jobs_by_posted_date((second, first))),
+            RefreshStatus(False, "Showing saved results.", (), None, (), (), (), None),
+        )
+        self.assertLess(page.index("Newer Role"), page.index("Older Role"))
+        self.assertIn(">8-19-2026<", page)
+        self.assertIn(">8-12-2026<", page)
+        self.assertIn(">Posted<", page)
+        self.assertEqual(format_posted_date("2026-01-05"), "1-05-2026")
+        self.assertEqual(format_posted_date("2026-10-05"), "10-05-2026")
 
 
 class StatusJsonTests(unittest.TestCase):

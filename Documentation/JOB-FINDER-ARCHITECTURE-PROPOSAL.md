@@ -870,7 +870,7 @@ Success is a blocked invented claim, a retained evaluation history, and an appro
 
 ### Still open
 
-1. Which production provider and model, if any, will be used. Not needed for Milestone 0 or for fake-client tests.
+1. Which model id R0 and R5 will call. Cursor is the accepted provider, subject to R0. The model id comes from `Cursor.models.list()` after Phillip authorizes that call. Fake-client tests do not need a provider.
 2. The refinement cap. The working recommendation remains two passes after the initial draft.
 3. Whether verified personal projects may appear only in a labeled personal section. That remains the working recommendation.
 4. Month-level employment dates. The master resume uses months. The working recommendation is month precision.
@@ -905,3 +905,877 @@ Success is a blocked invented claim, a retained evaluation history, and an appro
 | Milestone 0 ignore rules | `.gitignore` | Future private paths only. Does not untrack existing files. |
 
 Milestone 0 validation: ignore checks and `python -m unittest tests.test_daily_discovery` (58 passed, 0 failed, 0 skipped). No discovery code, database, master resume, dependency, or model request was changed.
+
+## 21. Integrated resume generation (planning, 2026-12-11)
+
+Section 21 was provisionally approved on 2026-12-11, with the corrections in this revision. Provisional approval does not authorize R0 execution, dependency installation, an API key, a billable model call, a database migration, or a master-resume change.
+
+The accepted decisions are: the stdlib UI and a Resume column; asynchronous persistent requests; Cursor as the preferred provider after R0; a provider-independent interface; resume intelligence in `data/jobfinder.sqlite3`; JSON as the canonical resume; Markdown rendered from that JSON; approved PDFs as SQLite blobs with SHA-256; DOCX on demand; no permanent resume files; version history; explicit human approval; a read-only master resume; a two-pass refinement cap; one worker; `/apply-for-job` stays separate until an approved-resume contract exists.
+
+Three November 29 choices are superseded by that approval:
+
+- Resume-intelligence tables belong in the existing career-profile database, `data/jobfinder.sqlite3`, rather than in a third SQLite file or in `data/job-board.sqlite3`.
+- Cursor's local Python SDK is the accepted first provider, and it stays behind the provider interface. R0 has to succeed before R5 uses it. Tests use a fake client. The SDK is not installed.
+- Job Finder keeps the deterministic state machine. A Cursor agent may propose structured content. It does not own persistence, integrity, approval, or rendering.
+
+### 21.1 What already exists
+
+The results page is `Source/jobfinder/results_ui.py`, a localhost stdlib server. It lists rows from `data/job-board.sqlite3`. Those rows have no description. `BoardJobStore.merge` rebuilds `board_jobs` by deleting and reinserting them, so that file is the wrong place for durable resume versions.
+
+The career profile is schema version 2 in `data/jobfinder.sqlite3`. It already stores employment, experience, technologies, verification, claim destinations, contact rows, and links. Claim eligibility is implemented. Generation, integrity blocking, screening, and document rendering are not.
+
+`Documentation/current-resume.md` stays read-only. The November inventory found no contact line and no LinkedIn URL in that file. Contact values for a generated header have to come from confirmed profile rows. They must not be invented.
+
+`.cursor/skills/apply-for-job/` and `.cursor/agents/job-application-agent.md` are a separate, chat-started application workflow. That skill writes under `Jobs Applied/` and reads the master resume. It does not use the career profile. It stays separate. A later change can make it read an approved resume version. This planning pass does not create `.cursor/skills/generate-resume/` or `.cursor/agents/resume-generation-agent.md`.
+
+### 21.2 Cursor capabilities
+
+Official Python SDK documentation, fetched from `https://cursor.com/docs/sdk/python` on 2026-12-11, and not executed here:
+
+- Install with `pip install cursor-sdk`. The import name is `cursor_sdk`. Python 3.10 or newer. This project requires 3.11.
+- Auth is `CURSOR_API_KEY` or `api_key`. User API keys and service-account keys are accepted. Team Admin keys are not. The SDK does not reuse the desktop login by itself.
+- Billing text: SDK runs follow the same pricing, request pools, and Privacy Mode rules as IDE and Cloud Agent runs. Spend appears in the usage dashboard under the SDK tag. `agent.get_usage()` can return billed tokens and dollar cost. The same page says local usage access is rolling out per account and can be unavailable.
+- Local runtime takes `local.cwd`. Cloud runtime clones repositories into a hosted VM. A model id is required for local runs. `Cursor.models.list()` returns the account's ids. `composer-2.5` is the documented example, not a verified selection for this account.
+- `Agent.prompt`, `Agent.create` plus `send`, and `Agent.resume`. Local resume is workspace-scoped and survives a process restart. Tool restrictions are not persisted; resume must pass them again.
+- `run.cancel()` is documented. Status values include `finished`, `error`, `cancelled`, and `expired`. `CursorAgentError` means the run never started. `result.status == "error"` means it started and failed. `is_retryable` and `retry_after` are documented on startup errors.
+- HTTP client timeouts are configurable. A wall-clock limit for the whole agent run is not a documented SDK parameter. Job Finder has to cancel the run itself.
+- `tools=[]` offers no built-in tools, so the model can only respond with text. `disallowed_tools` removes named tools or the groups `shell`, `mcp`, and `task`. Deny wins. Unknown names fail at creation. These options are local-only.
+- `local.sandbox_options` exists. This page does not document the `SandboxOptions` fields. SDK release notes describe an optional `cursorsandbox` helper. `https://cursor.com/docs/reference/sandbox` documents `sandbox.json` modes `workspace_readwrite`, `workspace_readonly`, and `insecure_none` for the product sandbox. That file was not shown to be applied automatically by a Python SDK call.
+- There is no documented SDK response schema that validates the assistant's final text. Custom-tool `output_schema` is advertised to the model and is not validated by the SDK.
+- Inline `agents={...}` defines subagents the parent can spawn with the `task` tool. Files under `.cursor/agents/` are loaded when project settings are enabled for that `cwd`. `setting_sources` defaults to none, so a local agent does not load project skills, rules, or file-based subagents unless that list includes `project`. Disallowing `task` prevents subagents.
+- Hooks are file-based (`.cursor/hooks.json` in the agent `cwd`, or the user hooks file). There is no per-run programmatic hook.
+
+Verified on this machine on 2026-12-11, without installing the package or calling a model:
+
+- Cursor 3.34.8 is installed. Help lists an `agent` subcommand. Requesting help for that subcommand printed the parent help again, so a noninteractive CLI mode was not verified.
+- No `agent` command is on `PATH`.
+- `cursor_sdk` does not import. `CURSOR_API_KEY` is unset.
+- Phillip's plan name, remaining included usage, and whether local `get_usage()` is enabled for his key are unknown. No key was created.
+
+Not claimed as fact:
+
+- That `tools=[]` is airtight against every future tool the bridge might attach outside that allowlist. R0 has to observe the run's tool events.
+- That the Windows host can start the sandbox helper. The Linux sandbox write-up is not evidence for this PC.
+- That a prompt instruction is a sandbox. It is not.
+
+### 21.3 Recommended integration
+
+Job Finder owns the request. A provider interface stays in Python:
+
+```text
+complete(operation, payload, model_id) -> dict
+```
+
+`FakeModelClient` is the test double. `CursorLocalAgentClient` is the first real implementation, added only after the SDK dependency and an API key are explicitly approved. A later direct API is another implementation of the same interface.
+
+The cloud runtime is the wrong default. It clones the repository without the gitignored databases and sends the prompt to a hosted VM.
+
+The local agent does not receive the repository as its working directory. Job Finder writes one operation payload into an empty temporary directory and sets `cwd` to that directory. The payload contains only the fields that operation needs. The agent is created with `tools=[]`, `disallowed_tools` covering `shell`, `mcp`, and `task`, no MCP servers, and no `setting_sources`. Job Finder parses JSON from the text response, validates it, and is the only writer of SQLite, approvals, and documents. Section 21.8 states which of those controls are enforced by the SDK and which are only instructions.
+
+A prompt that says "do not edit files" is not the security boundary. A repository diff after the run is a check, not the boundary.
+
+The skill and custom agent, when later authorized, are the shared instructions and the pinned model for a person working in chat. They are not the process-control mechanism. Job Finder does not shell out to `cursor agent` until a noninteractive contract is actually verified.
+
+Until the SDK and a key exist, the closest supported path is the manual provider already allowed by section 7: Job Finder writes the prompt payload, Phillip pastes the model's JSON back, and the same validator stores it. That path is a fallback, not the target.
+
+Expected manual steps in the target design:
+
+- Create a Cursor API key and approve installing `cursor-sdk`.
+- Confirm whether that key draws on the existing subscription or adds usage charges.
+- Choose the model id from `Cursor.models.list()`.
+- Approve the contact header (confirmed email and LinkedIn; phone omitted) before the first real generation.
+- Review and explicitly approve each resume version.
+- Paste a job description when the posting cannot be retrieved.
+
+### 21.4 UI
+
+Stay on the stdlib results server. No frontend framework.
+
+The results table gains a Resume column. The button reads the request and latest version:
+
+| Shown state | Meaning |
+| --- | --- |
+| Generate | No active request |
+| Queued | Request saved, worker has not started the model |
+| Generating | Extraction, drafting, validation, or simulated screening is in progress |
+| Review | A version exists and is waiting for a person, including integrity-blocked drafts |
+| Approved | The current version has an approval whose hash matches the content |
+| Failed | The request ended in error or was cancelled; a person can start again |
+
+Generate creates one persistent request and returns immediately. The page polls status. A second click for the same requisition returns the existing active request. The requisition key is the normalized application URL, not `dedupe_key`. See section 21.11.
+
+The review page is a new localhost route. It shows the description snapshot, required and preferred qualifications, alignment, gaps, the Markdown preview rendered from stored claims, version history, simulated screening with its label, integrity findings, an edit/refine action that creates a new version, an approve action, and PDF download once an approved PDF blob exists. The page calls the same services as the CLI. It does not approve a blocked version.
+
+### 21.5 Database ownership
+
+Use `data/jobfinder.sqlite3` for resume intelligence. Evidence foreign keys stay inside that file.
+
+Do not store these tables in `data/job-board.sqlite3`. That database is rebuilt on every merge. A third database is unnecessary because the career-profile file already exists and is the system of record for evidence.
+
+SQLite will not enforce a foreign key from one database file to another. The snapshot stores the normalized application URL as the requisition key and stores `dedupe_key` only as a hint. The resume remains valid if a later scan drops or rewrites the board row.
+
+Proposed tables, names adjustable when the migration is written:
+
+| Table | Role |
+| --- | --- |
+| `job_descriptions` | Immutable snapshot: normalized application URL, company, title, both URLs, full text, SHA-256, `pasted` or `fetched`, optional requisition id, `dedupe_key` hint. Unique on URL plus content hash. |
+| `job_requirements` | Rows for one snapshot. `required`, `preferred`, or `unspecified`. Human acceptance is null until reviewed. |
+| `resume_generation_requests` | Lifecycle row. One active request per normalized application URL. Stores provider, model id, agent id, run id, timestamps, and error text. |
+| `resumes` | One logical resume per normalized application URL. |
+| `resume_versions` | Immutable version. JSON content, Markdown render, content hash, profile-source hash, description id, provider, model id, parent version, status. |
+| `resume_claims` | Claims for one version, each pointing at employment or experience ids when the claim is employer-scoped. |
+| `resume_evaluations` | Simulated screening history. `assessment_type` is always `simulated_screening`. |
+| `resume_approvals` | Approval of one version and one content hash. |
+| `resume_documents` | Approved PDF bytes and SHA-256. DOCX is not stored by default. |
+
+The master resume file is never a row that generation can overwrite. Its hash is copied onto the profile import and onto each version as `profile_source_sha256`.
+
+### 21.6 Versions and documents
+
+Canonical content is the structured JSON. Markdown is rendered from that JSON. A wording change is a new version with a new hash. The previous version stays.
+
+An approval names the version id and the content hash. Any new hash needs a new approval. Integrity status `blocked` cannot be approved. A high simulated score does not clear a blocker.
+
+The header uses a confirmed email as the primary contact and a confirmed LinkedIn URL as the secondary contact. Phone values are omitted even if a contact row exists. Missing email or LinkedIn pauses for confirmation.
+
+Employer names, titles, and dates are copied from verified employment rows. The model does not supply those fields.
+
+PDF: after approval, render once, store the bytes and SHA-256 in `resume_documents`, and serve that blob for preview and download. DOCX is rendered on demand from the same JSON and discarded. A temporary file is created only when an external upload requires a path, inside a temporary directory that is deleted on success, failure, and process exit. No permanent directory of generated resumes.
+
+Back up `data/jobfinder.sqlite3` with the SQLite backup API or a file copy taken while no writer is open. Restoring that file restores versions, approvals, and the approved PDF. Verify a restored PDF against its stored SHA-256. Growth is bounded by keeping PDFs for approved versions only.
+
+### 21.7 Lifecycle
+
+States live in `resume_generation_requests` and survive a restart.
+
+1. Create the request from the selected row's normalized application URL. Store that row's `dedupe_key` as a hint.
+2. Retrieve the posting when a simple HTTP GET works. On failure, wait for pasted text. Do not invent the description.
+3. Store the snapshot.
+4. Extract required and preferred qualifications into rows.
+5. A person accepts or rejects those rows.
+6. Match accepted rows to verified, role-scoped evidence. Career-wide skills are not employer experience.
+7. If a gap needs a human answer, pause. Do not generate past an unanswered gap.
+8. Ask the provider for structured claims. Copy identity facts from the profile.
+9. Run the integrity gate in Python.
+10. Run simulated screening only after the gate. Store it as simulated.
+11. Refinement creates a new version, up to the cap, and passes the gate again.
+12. A person reviews.
+13. Explicit approval records the hash.
+14. Render the approved PDF into the document table.
+
+On startup, a request left in `generating` is `interrupted`. If an agent id was stored, resume is attempted once. Otherwise the person retries. Automatic model retries happen only when the SDK marks the error retryable, and only for the same request id.
+
+One active request per requisition key. A later batch mode can enqueue many requests. The first implementation runs one worker.
+
+### 21.8 Agent isolation
+
+Enforced by documented SDK options, once R0 observes them on this machine:
+
+- `tools=[]` removes built-in file, shell, git, search, and subagent tools. The model is limited to text.
+- `disallowed_tools=["shell", "mcp", "task"]` is passed as well. Deny wins if a name is also allowlisted.
+- The same tool list is passed again on every `Agent.resume`.
+- `cwd` is a new temporary directory that contains only that operation's input file. `setting_sources` is omitted, so project skills, rules, hooks, and `.cursor/agents/` are not loaded. No MCP servers are passed.
+- Job Finder deletes the temporary directory after the response is validated, including on failure and cancellation.
+
+Not a sandbox, and not the primary boundary:
+
+- Prompt text that asks the model not to use tools or not to read the repository.
+- Auto-review and `permissions.json`. Those steer a classifier.
+- A git status or file diff taken after the run.
+
+`local.sandbox_options` and `sandbox.json` mode `workspace_readonly` are additional filesystem and network limits when the sandbox helper actually starts. The official Python page lists the option and does not document its fields. The product sandbox page says `workspace_readonly` blocks workspace writes, and it still allows reading the workspace. Protected paths cover selected `.git` files, not every git operation and not SQLite files. R0 checks whether the helper starts on Windows. If it does not, generation still uses `tools=[]` and the isolated directory, and R0 records that the sandbox helper was unavailable. Career data is not sent until that result is reviewed.
+
+If R0 shows that `tools=[]` still emits tool calls, or that the agent can read a canary file outside the temporary directory, R0 fails. Real job text and career evidence stay on the fake-client path until a passing isolation run is accepted.
+
+### 21.9 Other reliability controls
+
+- Job text is data inside the payload file. It is not interpolated into a shell command.
+- Logs store request ids and status, not the description, the resume JSON, or contact values.
+- The results server stays on `127.0.0.1`.
+- One worker writes SQLite. The UI reads with a short connection.
+- Model text that fails JSON schema validation is a failed operation.
+- An unavailable model fails the request. The client does not switch models.
+- Job Finder's wall-clock timer calls `run.cancel()` when the documented cancel operation is supported.
+
+### 21.10 Milestone sequence
+
+This is the only resume-intelligence sequence. Former M2 through M7 are the same work under these names. M8, M9, and M10 stay after R7.
+
+| Milestone | Former name | Delivers | Acceptance |
+| --- | --- | --- | --- |
+| R0 | New gate | Cursor feasibility proof with synthetic data. No profile database and no production description. | Python receives JSON for an explicit model id, validates it, and records tool events. A canary outside the temp directory is not read. No repo file changes. Usage, if the API returns it, is reported. |
+| R1 | M2, storage half; M7 page starts | Persistent request and description snapshot. Generate on the results page. Paste when fetch fails. No model. | Second click does not create a second active request for that requisition. Restart shows the same request. Board merge does not delete it. Master resume bytes unchanged. |
+| R2 | M2, extraction half | Fake-client extraction and human accept/reject. | Same text yields the same hash. A fixture missing `kind` is rejected. `unspecified` is not treated as required. |
+| R3 | M3 | Deterministic alignment against verified rows. | A career-wide-only match is not employer support. An unconfirmed role technology is not employer evidence. `supported_by_master_resume` rows are not generation evidence. |
+| R4 | M4 | Fake client, integrity gate, versions, Markdown preview. | Changed employer, title, date, or unsupported technology blocks the version. Approving a blocked version fails. A content change creates a new version and drops the prior approval. |
+| R5 | Provider half previously left inside M4 | Production Cursor client using the R0 isolation settings. | Fake-client tests still pass with no network. A live call uses the accepted model and the isolated directory. The app stores validated JSON only. |
+| R6 | M5 | Simulated screening and two automatic refinement passes. | A flattering score does not approve a blocked version. The simulation label is visible. A third automatic refinement is refused. |
+| R7 | M6, blob form; rest of the review page | Approved PDF blob and download. DOCX on demand. | Download returns the stored bytes. A hash mismatch refuses it. Unapproved versions do not get a stored PDF. |
+
+R0 does not migrate `data/jobfinder.sqlite3` and does not wait on bulk approval. R1 does migrate that database, so R1 waits for final M1 acceptance. M8 remains a later, read-only description import and does not change `duplicate_key`. M9 waits for an approved-resume contract before `/apply-for-job` reads a version. M10 is unchanged.
+
+The next milestone that can be authorized is R0. It has not been authorized to execute.
+
+### 21.11 Stable requisition identity
+
+`duplicate_key` in `Source/jobfinder/daily_jobs.py` is the company fingerprint plus the title fingerprint. `BoardJobStore.merge` keeps the higher directness score, then the higher keyword rank, then deletes every `board_jobs` row and inserts the survivors. Two postings that share a company and title become one board row. The losing URL is not stored. Discovery behavior stays as it is.
+
+Resume records do not use `dedupe_key` as their identity.
+
+- Primary requisition key: the application URL, lowercased host, tracking parameters removed, trailing slash removed. The path and an employer-stable query parameter such as a Greenhouse job id stay.
+- Each description is an immutable snapshot: requisition key, content hash, company, title, both URLs, and the text. A changed description is a new snapshot. Versions point at the snapshot id.
+- `dedupe_key` is stored only as a hint so the results page can find the current board row. A refresh that rewrites `board_jobs` does not move existing versions.
+- An employer requisition id is stored when the pasted or fetched text contains one. It is metadata. It does not replace the URL key, because discovery does not extract those ids today.
+- Company plus title is not a requisition key. The results page can start a resume only for the row that survived dedupe. A posting already dropped by merge cannot be reconstructed here. Changing that rule would be a discovery change and is out of scope.
+
+### 21.12 Milestone 1 still open
+
+M1 is not closed by this approval. Do not bulk-approve the real profile.
+
+Remaining actions:
+
+1. Phillip reviews the implemented corrections: one resume in the repo, preview-versus-authorize bulk approval, and separate claim destinations.
+2. Phillip accepts M1 or lists further corrections. Acceptance does not include running `approve-import` or `approve-employer` on `data/jobfinder.sqlite3`.
+3. Imported rows stay `supported_by_master_resume` until a later, individual confirmation. Those rows are not generation evidence.
+4. Candidate-confirmed supplements stay distinct. The four unresolved-scope supplements are not employer claims.
+5. Career-wide skills stay distinct from employer-specific experience.
+
+`confirm`, `reject`, and `associate` already operate on one experience id. They are the later path for making a row generation-eligible. They are not part of closing M1.
+
+### 21.13 Contact information
+
+The header policy is confirmed email, then confirmed LinkedIn, and no phone.
+
+`contact_details` and `profile_links` already have kind or label, value or URL, verification status, and evidence source. The importer records that the master resume had neither, and it does not invent them. The current profile CLI can list them through `show`, `export`, and `report`. It has no command that inserts or confirms a contact or a link. `confirm` takes an experience id.
+
+A later milestone, before R4 renders a header, needs an explicit command to add those two values as `candidate_confirmed`. Until those rows exist, the header omits them. A phone row, if one is added later, is not rendered.
+
+### 21.14 R0 proof of concept
+
+R0 execution is authorized and stopped at the authentication/model-discovery checkpoint. The synthetic model request has not run.
+
+On 2026-12-11 an isolated virtual environment was created at `.venv` with Python 3.11.0. That directory is already covered by `.gitignore`. `cursor-sdk` is not a production dependency in `Source/pyproject.toml`.
+
+Phillip installed `cursor-sdk` into `.venv`. The installed version is 1.6.0. Interface inspection confirms `AgentOptions.tools`, `AgentOptions.disallowed_tools`, `LocalAgentOptions.sandbox_options`, `ModelSelection`, and `ModelParameterValue`.
+
+This agent process does not inherit Phillip's `CURSOR_API_KEY`. A gitignored diagnostic script was created at `data/r0_cursor_diagnostic.py` for Phillip to run from the keyed PowerShell session. It prints SDK version, public account metadata, model metadata, and relevant interface signatures. It does not print the API key.
+
+Running the diagnostic without a key exposed a local compatibility failure before authentication: `Cursor.me()` launches the SDK bridge and raises `AttributeError: module 'os' has no attribute 'get_blocking'` from `cursor_sdk._bridge._read_discovery`. The same Python reports no `os.get_blocking` or `os.set_blocking` on Windows. Model identifiers, account usage, and the synthetic request remain blocked until this SDK bridge issue is resolved in an authorized environment. The API key must not be pasted into chat, source, docs, or git.
+
+Phillip created a dedicated WSL environment for R0 and the SILAC WSL distribution remains out of scope. Verified R0 environment:
+
+- Distribution: `PersonalDev`
+- Ubuntu: 24.04.5 LTS
+- User: `aliendev`
+- Python: 3.12.3
+- Virtual environment: `/home/aliendev/.venvs/jobfinder-cursor`
+- Repository path: `/mnt/c/Development/Personal Dev/jobfinder`
+- Cursor SDK: 1.6.0
+- API key: session-scoped environment variable, not pasted or stored in the repository
+
+In `PersonalDev`, the Windows `os.get_blocking` failure does not occur. The SDK imports and exposes the expected interfaces. Authentication now fails with `PermissionDeniedError`: `permission_denied: [permission_denied] [permission_denied] Error`.
+
+The diagnostic script now probes `Cursor.me()` and `Cursor.models.list()` independently. Documentation describes these as separate account/catalog calls. `PermissionDeniedError` means the caller is authenticated but lacks permission or entitlement for the requested operation. `Cursor.me()` may fail while `Cursor.models.list()` can still be useful, so model discovery must not be skipped just because identity lookup fails.
+
+Phillip created a second temporary personal API key with all permissions enabled. That resolved the authorization failure. The earlier restricted key returned HTTP 403, `PermissionDeniedError`, and `SDK_ERROR_CODE_ROLE_FORBIDDEN`. The exact minimum permission set remains unknown and must be narrowed after R0. Do not continue treating the previous error as an unresolved account entitlement problem.
+
+Successful model discovery returned 58 models. Verified entries relevant to R0:
+
+- `grok-4.7`: parameters `context` (`256k`, `500k`), `reasoning_effort` (`low`, `medium`, `high`, `xhigh`), and `fast` (`false`, `true`). The catalog's default variant is `context=500k`, `reasoning_effort=high`, `fast=true`.
+- `gpt-5.5`: parameters `context` (`272k`, `1m`), `reasoning` (`none`, `low`, `medium`, `high`, `extra-high`), and `fast` (`false`, `true`). The catalog's default variant is `context=1m`, `reasoning=medium`, `fast=false`. The `1m` context variants in the returned catalog only show `fast=false`; the `272k` variants include `fast=false` and `fast=true`.
+- Related GPT 5.5-family entries also include `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`, each with `context`, `reasoning`, and `fast` parameters, but those are not `gpt-5.5`.
+
+Recommended R0 synthetic model configuration:
+
+```text
+model id: grok-4.7
+context=256k
+reasoning_effort=high
+fast=false
+```
+
+This is the smallest Grok 4.7 context option, the requested high reasoning level, and non-fast mode so R0 validates the quality-oriented path rather than the catalog's faster default. A later production decision may choose `context=500k` or `fast=true` after billing and output quality are reviewed.
+
+The SDK supports explicit model selection through `ModelSelection(id=..., params=[ModelParameterValue(...)])`. Job Finder can validate a requested model id and parameters against `Cursor.models.list()` before agent execution. The SDK also returns run/model metadata in stream and result structures after execution, but R0 has not yet verified whether the actual resolved model and params are surfaced for this account because no inference request has run.
+
+The first approved synthetic execution attempt used the recommended model configuration and requested `LocalAgentOptions.sandbox_options=SandboxOptions(enabled=True)`. It failed before a completed run with `BadRequestError: invalid_argument: Local SDK sandboxing was requested, but sandboxing is not supported in this environment. Disable local.sandboxOptions.enabled or remove ~/.cursor/sandbox.json to run without sandboxing.` The temporary directory was removed. This is now an R0 isolation finding: SDK sandboxing is not available in the current `PersonalDev` WSL environment.
+
+The synthetic script was updated to report this error cleanly and to support a separately approved `--disable-sdk-sandbox` mode. Running without SDK sandbox would still use the temporary working directory, `tools=[]`, `disallowed_tools=["shell", "mcp", "task"]`, no MCP servers, `setting_sources=[]`, and `load_parent_rules=False`, but that is weaker than SDK-enforced sandboxing and requires explicit approval.
+
+Phillip approved and ran the no-SDK-sandbox synthetic request with:
+
+```text
+model id: grok-4.7
+context=256k
+reasoning_effort=high
+fast=false
+--disable-sdk-sandbox
+```
+
+The run finished. The response was valid JSON and passed the script's schema checks. It used only synthetic data. The response correctly identified gaps instead of inventing PostgreSQL, message queues, deployment automation, employers, dates, metrics, or technologies. The temporary directory was removed.
+
+Usage reported by `RunResult`:
+
+```text
+input_tokens=5763
+output_tokens=4823
+cache_read_tokens=2688
+cache_write_tokens=0
+total_tokens=10586
+reasoning_tokens=4574
+duration_seconds=68.447
+```
+
+`agent.get_usage()` returned zero tokens and zero cost for this local run. Treat that as inconclusive for billing because the run result did report token usage and cost may settle later or be visible only in the dashboard.
+
+The original script reported `tool_activity_detected=True`. That boolean is no longer treated as reliable evidence because the detector used broad keyword matching over serialized transcript content.
+
+The root cause of the original `tool_activity_detected=True` flag is the script's implementation, not retained proof of tool execution. It serialized the conversation object to JSON/text and returned true when any of the substrings `tool`, `shell`, or `mcp` appeared. That can be triggered by ordinary assistant text, tool definitions, SDK configuration metadata, or future unknown event payloads. The completed run's detailed transcript was not persisted, so R0 cannot reconstruct which exact field triggered the flag. Do not infer actual tool execution from the original boolean.
+
+The script now distinguishes actual tool events from metadata using structured SDK message shapes:
+
+- `SDKToolUseMessage` / message type `tool_call` means an actual tool invocation or result.
+- Assistant content block type `tool_use` means an actual tool request embedded in assistant content.
+- System messages with a `tools` field are tool metadata, not execution.
+- Status, request, summary, usage, thinking, user, and task messages are lifecycle or ordinary events unless they contain a typed tool call.
+- Unknown event types produce `tool_activity_cannot_be_determined`, not a false `no tool use`.
+
+Offline fixture tests passed with zero failures. They demonstrated that the old substring logic false-positives for ordinary assistant text mentioning shell commands, tool definitions, and unknown metadata. It correctly flagged actual shell/MCP/tool-result fixtures, but it was too broad to support an R0 security conclusion.
+
+R0-C production isolation investigation:
+
+| Option | Enforcement | Status | Notes |
+| --- | --- | --- | --- |
+| Cursor local SDK sandbox | Documented SDK/product control, OS/sandbox helper enforced when available | Experimentally unavailable in PersonalDev WSL | Preferred if it can be made available. Current error says local SDK sandboxing is unsupported in this environment. |
+| Local SDK, temp cwd, `tools=[]`, no MCP, no settings | SDK configuration plus process discipline | Experimentally ran synthetic inference | Good functional path but not enough for production security alone. The model process still runs under the user's account and sandbox is disabled. |
+| Dedicated restricted Linux user | OS file permissions | Not implemented | Can limit repository/database access if Job Finder passes only payload files. Requires provisioning and careful mount permissions. |
+| Docker or similar container | OS/container isolation, bind mounts, network policy | Not installed or tested | Strong candidate: mount only a temp payload directory, omit repo/data mounts, restrict network to Cursor endpoints if feasible. Adds operational dependency. |
+| Native Linux outside WSL | OS permissions plus possible sandbox helper support | Not tested | May support Cursor sandbox better than WSL. Requires a dedicated host or VM. |
+| WSL2 filesystem/mount restrictions | Windows/WSL mount config and Linux permissions | Not configured | Could reduce access to `/mnt/c`, but current repo path lives there. Broad changes could affect other work. |
+| Cursor cloud agent | Cloud VM isolation | Not selected | It would not have local private SQLite files by default, which is good for isolation, but candidate data would leave the machine and cloud agent behavior/cost must be separately approved. |
+| Headless CLI | Unknown | Not verified | `cursor agent --help` did not expose a usable noninteractive contract on Windows. Not a primary design. |
+
+Recommended production isolation direction: keep the provider payload-only. Job Finder should assemble the minimal candidate/job JSON and run the provider in an isolated execution environment that cannot read the repository or SQLite files. If Cursor local SDK remains the provider, the next security investigation should prioritize a container or dedicated restricted Linux account where only a temporary payload directory is mounted/readable and no project settings, MCP servers, or custom tools are loaded. Until that is verified, R0-C production security remains not accepted.
+
+R0-C checkpoint structure:
+
+- R0-C.1: Docker runtime and offline container isolation. Accepted for offline container isolation.
+- R0-C.2: Credential management, network security, and trusted container builds. Accepted.
+- R0-C.3A: Controlled network egress implementation and validation. Accepted for synthetic testing.
+- R0-C.3B: Containerized Cursor validation. HTTPS preparation is accepted. Live non-inference connectivity validation was authorized and executed once. Synthetic inference is not authorized.
+- R0-C.4: Final production security and operational acceptance. Not started.
+
+Docker environment inventory on 2026-12-11:
+
+- Docker Desktop files are present at `C:\Program Files\Docker\Docker\Docker Desktop.exe`.
+- Windows Docker CLI is present at `C:\Program Files\Docker\Docker\resources\bin\docker.exe`.
+- Docker CLI version: 28.0.1.
+- Docker Compose version: v2.33.1-desktop.1.
+- Docker context list shows `default` and `desktop-linux`; `desktop-linux` is current.
+- Docker Desktop was started for R0-C.1 validation. Docker Engine is available through `//./pipe/dockerDesktopLinuxEngine` on the `desktop-linux` context.
+- Docker Desktop version is 4.39.0 and Docker Engine version is 28.0.1 on Linux/amd64.
+- Windows service `com.docker.service` is stopped and manual.
+- WSL distributions listed after Docker startup: `Ubuntu`, `docker-desktop`, and `PersonalDev` were running. The SILAC `Ubuntu` distribution was not accessed.
+- `PersonalDev` Docker Desktop integration is not needed for the preferred architecture because Windows Python successfully invoked the Windows Docker CLI.
+- Windows-hosted Python subprocess calls to `docker version` succeeded.
+- `docker info` reported Linux containers, `overlayfs`, cgroup v1, and security option text `seccomp,profile=unconfined`; the R0-C.1 runtime probe nevertheless observed container process `Seccomp: 2`. Keep seccomp behavior on the R0-C.2/R0-C.4 verification list.
+
+Preferred container-provider architecture candidate:
+
+```text
+Job Finder UI
+  -> persistent generation request
+  -> provider interface
+  -> ephemeral isolated provider container
+  -> Cursor SDK
+  -> structured JSON on stdout
+  -> application validation
+  -> SQLite persistence
+  -> human review and approval
+  -> PDF generation
+```
+
+The Job Finder application remains on Windows unless a later architecture review approves migration. The provider receives only a request payload. It does not mount the repository, master resume, SQLite databases, job-board database, other WSL distributions, or the Docker socket.
+
+Recommended first provider communication mechanism: an ephemeral container invoked by Python subprocess, with JSON request on stdin and JSON response on stdout. It is the simplest model to reason about: one request, one container, one timeout, automatic cleanup, and no direct database access. Persistent service and worker-queue options remain future optimizations after R0-C:
+
+| Mechanism | Pros | Cons | Recommendation |
+| --- | --- | --- | --- |
+| Ephemeral container via subprocess/stdin/stdout | Small attack window, simple cancellation/cleanup, no provider-owned queue, easy payload boundary | Container startup latency, one process per request, Docker dependency | Preferred for first production design. |
+| Persistent local provider service | Lower startup latency, easier warm SDK bridge reuse | Needs auth, API hardening, lifecycle management, logging discipline, port exposure | Defer until latency is proven unacceptable. |
+| Persistent worker container with request queue | Better batch/concurrency story | More moving parts, queue security, recovery semantics, credential lifetime concerns | Defer until batch generation is designed. |
+
+Proposed container controls:
+
+- Linux image with Python 3.12 and pinned `cursor-sdk` 1.6.0.
+- Dedicated non-root user `10001:10001`.
+- Operation-specific temporary working directory, currently `/tmp`.
+- Read-only root filesystem with explicit writable tmpfs mounts for `/tmp` and `/run`.
+- No privileged mode and no host networking; offline validation uses `--network none`.
+- Drop all Linux capabilities with `--cap-drop ALL`.
+- `--security-opt no-new-privileges`.
+- Seccomp was observed as enabled inside the container, but Docker Desktop's daemon-level security option output needs follow-up before final acceptance.
+- CPU, memory, process, and wall-clock limits: `--cpus 0.50`, `--memory 128m`, `--pids-limit 64`, and a Windows Python subprocess timeout.
+- No Docker socket mount.
+- No host repository mount.
+- No database or resume mounts.
+- No access to other WSL filesystems through mounts.
+- Automatic container removal after success, failure, cancellation, and timeout.
+
+R0-C.1 implementation details:
+
+- Container source lives under `Source/jobfinder/ai/providers/isolated_cursor/`.
+- The provider entrypoint reads one JSON object from stdin, validates `request_id`, `operation_type`, `schema_version`, and `payload`, performs offline deterministic operations, and writes one structured JSON response to stdout.
+- Sanitized diagnostics go to stderr. Request payloads, canary contents, credentials, and transcript content are not logged.
+- The Windows runner invokes Docker with an argument list and passes JSON through stdin, not through command-line arguments or shell interpolation.
+- No Cursor authentication, model discovery, inference, real candidate data, database access, or UI integration occurs in R0-C.1.
+- The direct Docker build path attempted to install `cursor-sdk==1.6.0` from PyPI and failed because the container could not validate PyPI TLS in this environment. The offline tests used a host-vendored copy of the already installed pinned SDK. Production builds still need an approved package trust strategy.
+
+Known possible SDK conflicts to test:
+
+- The SDK bridge may need a writable home/cache/state directory.
+- The SDK may need to spawn child processes inside the container.
+- SDK local sandboxing may still be unsupported or may require kernel features not available in the container.
+- A read-only root filesystem may require explicit writable locations.
+- Network restrictions must still allow Cursor/Grok Build API endpoints.
+
+Credential plan:
+
+- Do not bake credentials into images, build args, repository files, docs, SQLite, logs, or command-line arguments.
+- Prefer runtime environment injection from the Job Finder process after retrieving the credential from an approved OS/user secret store.
+- Windows Credential Manager is a reasonable local store candidate for the Windows application. Docker secrets are mainly useful for swarm/service scenarios and are less natural for `docker run`.
+- A secret file mounted read-only for one execution is possible but still appears as a mount in Docker inspection and must be removed immediately.
+- Environment variables are convenient but can be exposed by Docker inspect to users with Docker access and may appear in process environments inside the container. Treat Docker access as privileged.
+- The permanent key must use the narrowest permission set that supports model discovery and local SDK execution. The current all-permissions key is only an R0 diagnostic credential.
+
+Network plan:
+
+- Cursor SDK needs outbound network for authentication, model discovery, agent execution, and usage reporting. The exact host allowlist was not verified.
+- Docker default bridge networking does not restrict outbound access and is not sufficient as a security boundary.
+- Container-level `--network none` is incompatible with SDK execution.
+- Host firewall rules, Docker network policy, or a controlled proxy could restrict egress once required Cursor/Grok Build endpoints are documented or observed.
+- Until an allowlist is verified, network egress remains an unresolved R0-C item.
+
+Provider-neutral request/response contract:
+
+- Request: `request_id`, `operation`, `schema_version`, `model_config`, `deadline`, `payload`, and `cancellation_token` or cancellation channel.
+- Response: `request_id`, `status`, `structured_result`, `validation_errors`, `provider_error`, `usage_metrics`, `cost_metrics`, and sanitized diagnostics.
+- Cursor-specific transcript, agent ids, run ids, and SDK event structures stay inside the Cursor provider adapter and are not part of core Job Finder state except as sanitized execution history.
+- The provider does not write SQLite, render PDFs, approve versions, or mutate application state.
+
+R0-C acceptance tests:
+
+- Offline/container checks try to read synthetic canaries placed where the repository, master resume, application databases, unrelated host files, and other WSL environments would be. Use test fixtures rather than real sensitive files where possible.
+- Verify the container runs as non-root.
+- Verify no host repository/database/master-resume mounts exist.
+- Verify writes outside permitted temporary storage fail.
+- Verify process, CPU, memory, timeout, and cleanup behavior.
+- Verify credentials do not appear in provider stdout/stderr, app logs, SQLite, reports, or committed files.
+- Verify Docker inspect exposure is understood and documented.
+- Verify network restrictions, or document that unrestricted outbound network remains accepted risk.
+- Later, with explicit approval, run one synthetic inference inside the isolated provider using the structured tool-event reporter. Successful inference is not proof of isolation; isolation tests must pass separately.
+
+R0-C.1 offline validation results:
+
+- `tests.test_r0c1_isolated_cursor_provider`: 7 tests passed.
+- Verified Docker inspect configuration: user `10001:10001`, `Privileged=false`, `NetworkMode=none`, `ReadonlyRootfs=true`, `CapDrop=["ALL"]`, `SecurityOpt=["no-new-privileges"]`, `NanoCpus=500000000`, `Memory=134217728`, `PidsLimit=64`, no bind mounts, and tmpfs mounts at `/tmp` and `/run`.
+- Runtime probe observed UID/GID `10001`, no effective or permitted capabilities, `NoNewPrivs=1`, `Seccomp=2`, root writes denied, `/tmp` writes allowed, no Docker socket, no outbound TCP connection under `--network none`, and synthetic host canary paths inaccessible.
+- Successful execution, controlled nonzero failure, malformed JSON, timeout cancellation, and four concurrent requests all cleaned up their named containers.
+- The provider imported `cursor-sdk` 1.6.0 offline and confirmed `Agent`, `AgentOptions`, `Cursor`, `LocalAgentOptions`, `ModelSelection`, and `ModelParameterValue` symbols.
+- The full local unit-test suite was also run; it failed one unrelated existing test because markdown files under `Jobs Applied/` are present on disk. The R0-C.1 tests passed.
+
+R0-C.2 package and TLS findings:
+
+- The direct Docker build failed because PyPI traffic is intercepted by Norton Web/Mail Shield. Host Python validates the presented `pypi.org` certificate because Windows/OpenSSL trust includes the Norton Web/Mail Shield root. The Linux container sees the same leaf certificate and issuer but does not trust that root, so pip fails with `SSLCertVerificationError: unable to get local issuer certificate`.
+- Docker Desktop reports HTTP and HTTPS proxy settings in `docker info`; proxy values were not recorded. The provider container itself had no proxy, pip index, `PIP_CERT`, `REQUESTS_CA_BUNDLE`, or `SSL_CERT_FILE` environment overrides.
+- Disabling TLS verification, using `--trusted-host`, installing an unverified CA, or changing Docker Desktop proxy settings is not approved. If direct container pip installs are required later, Phillip must approve a trusted CA/proxy configuration change.
+- R0-C.2 implemented a reproducible wheelhouse build path instead of copying an installed Python environment. Wheels are fetched with a validating host TLS connection, checked against PyPI's published SHA-256 digests, stored under gitignored `data/r0c2-wheelhouse/`, and installed inside Docker with `pip install --no-index --find-links /tmp/wheelhouse --require-hashes -r /tmp/requirements.lock`.
+- The lock file is `Source/jobfinder/ai/providers/isolated_cursor/requirements.lock`. It pins `cursor-sdk==1.6.0`, `httpx==0.29.0`, `httpcore==1.0.9`, `anyio==4.16.0`, `certifi==2026.11.20`, `h11==0.16.0`, `idna==3.22`, and `typing-extensions==4.16.0`.
+- The Cursor SDK wheel selected for the Linux provider is `cursor_sdk-1.6.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl` with SHA-256 `e52c5e11bd8560e2b97178f83c39bac3b4e2b35afc2b466df88fbd2eef8ab709`. This is Linux x86_64 and Python 3 compatible.
+- Base image digest observed during builds: `python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64`. Production should pin by digest after review.
+- The previous host-vendored fallback copied packages from `.venv` into the image. That was useful for R0-C.1 isolation testing but is not a production-trusted build strategy because provenance and platform integrity depend on an existing environment.
+
+R0-C.2 credential findings:
+
+- Recommended storage for production is Windows Credential Manager accessed by the Windows-hosted Job Finder application. It fits the intended one-time user configuration and avoids repository, SQLite, Docker image, and per-request manual entry storage. A DPAPI-protected file is a secondary option if Credential Manager access is not implemented. Session-scoped environment variables remain acceptable only for diagnostics.
+- No real credential was stored in R0-C.2. Tests used a synthetic canary credential only.
+- Recommended runtime injection is a dedicated stdin envelope: `credentials` and `request` are separate top-level fields, the credential is not in Docker environment variables, Docker command-line arguments, image layers, Docker config, or the operation payload. The provider adapter must pass the credential to SDK options only and must never forward it as prompt/model content.
+- Environment variable injection was tested with a synthetic secret and is not recommended: Docker inspection exposed the value in container configuration.
+- Secret-file injection is not preferred for the first implementation because it requires a mount or file copy lifecycle and creates more cleanup and Docker inspection surface. Docker Swarm secrets do not naturally apply to standalone `docker run`.
+- Protection is against ordinary application data paths, logs, container config, and accidental diagnostics. It is not protection against a host administrator or a user with Docker administrative access.
+
+R0-C.2 credential redaction validation:
+
+- `tests.test_r0c2_isolated_cursor_security`: 7 tests passed.
+- Synthetic stdin credential delivery did not expose the credential in provider stdout, provider stderr, structured response JSON, timeout/cancellation report fields, or Docker container configuration.
+- Docker image history did not contain the synthetic credential.
+- Repository search for the full synthetic canary value returned no matches.
+- A deliberate synthetic env-var injection test confirmed the secret appears in `docker inspect`, documenting why env injection is not the preferred design.
+
+R0-C.2 network and seccomp findings:
+
+- SDK docs confirm custom `httpx` clients can configure proxies, but an application-configured proxy alone does not block direct outbound connections. Network restriction must be enforced independently by Docker networking, a controlled egress gateway/proxy, or host firewall policy.
+- SDK docs do not publish a complete endpoint allowlist for authentication, model discovery, local agent execution, usage reporting, cancellation, and bridge operation. R0-C.2 therefore cannot claim a complete allowlist.
+- Offline tests keep `--network none`; outbound TCP to `1.1.1.1:443` and DNS lookup of `pypi.org` both fail inside the provider container. This validates the deny-all baseline only.
+- Recommended R0-C.3/R0-C.4 direction is a Docker internal network where the provider container can reach only an approved egress gateway/proxy. The gateway should enforce destination allowlists and log sanitized connection metadata. Do not use Docker default bridge networking as a security control.
+- `Seccomp=2` means the Linux kernel has the process in seccomp filter mode. It does not identify the exact policy. Docker inspect does not name a custom seccomp profile; R0-C.2 treats the observed mode as evidence that a filter is active, not proof that the policy is sufficient.
+
+R0-C.2 minimum API key permission findings:
+
+- Public SDK docs state that user API keys and service account keys are supported for local and cloud runs; Team Admin keys are not supported.
+- Docs state repository-scoped keys cannot create no-repo cloud agents. The Job Finder design uses local agents in a container, so this does not directly answer the minimum local-agent permission set.
+- Docs state local `agent.get_usage()` may return `403 feature_unavailable` until usage access is enabled per account. This matches the need to treat usage/cost as separately gated from run execution.
+- Docs do not specify a narrower permission combination for `Cursor.me()`, `Cursor.models.list()`, local agent creation, local agent execution, cancellation, or usage reporting. The earlier restricted-key `403` therefore remains unresolved. A later controlled live permission test is required before production credentials are finalized.
+
+R0-C.2 regression finding:
+
+- The full unit suite failure is `BulkApprovalTests.test_resume_inventory_lists_only_document_resumes` in `Source/tests/test_career_profile.py`. The assertion expects only `Documentation/current-resume.md`.
+- `inventory_resumes()` now also finds ignored, untracked apply-for-job artifacts: `Jobs Applied/software-engineer-ii-f53c89c0/resume.md` and `Jobs Applied/software-engineer-ii-f53c89c0/resume-review.md`.
+- The files are matched by `.gitignore` rule `/Jobs Applied/` and are not tracked by Git. They are generated application artifacts from the standalone apply-for-job workflow, not R0-C container output.
+- Recommended correction, pending approval: either exclude `Jobs Applied/` from resume inventory because it is private generated output, or update the test to use a temporary fixture root so it does not depend on private working-tree artifacts. Do not delete the generated application files.
+
+R0-C.3A trusted build finalization:
+
+- The provider Dockerfile now pins the base image as `python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64`.
+- The normal trusted build uses the R0-C.2 Linux wheelhouse and `requirements.lock`; it does not copy packages from an installed Python environment. The host-vendored SDK build remains explicitly diagnostic fallback only.
+- Rebuild verification is the focused R0-C test suite plus a runtime package probe confirming `cursor-sdk` 1.6.0 imports and exposes the expected SDK interfaces.
+- Current local provider image tag remains `jobfinder-r0c1-cursor-provider:local`; this is a diagnostic tag name, not a milestone status.
+
+R0-C.3A controlled egress architecture:
+
+```text
+provider container
+  -> Docker internal network only
+  -> egress gateway container
+  -> separate Docker egress network
+  -> allowlisted synthetic destination containers
+```
+
+Enforcement mechanism:
+
+- The provider attaches only to a Docker network created with `docker network create --internal`. That network has no direct route to Docker's external bridge or the internet.
+- The gateway attaches to both the internal network and a separate egress network. It is the only path from the provider side to the egress side.
+- The gateway enforces an exact `host:port` allowlist before DNS resolution or connection. Non-allowlisted hosts, IP literals, alternate ports, and CONNECT tunneling are denied.
+- The provider does not receive Docker socket access, host mounts, host networking, or a second network attachment, so ordinary direct connections cannot bypass the gateway.
+- This protects against normal provider code paths and accidental direct network use. It does not protect against a compromised Docker daemon, host administrator, or a deliberately privileged container configuration.
+
+Gateway security configuration:
+
+- The gateway uses the same trusted provider image and runs as `10001:10001`.
+- It uses `--read-only`, tmpfs `/tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, memory and process limits, no host mounts, no Docker socket, and no privileged mode.
+- It logs sanitized request method/client metadata only and does not log URLs.
+
+R0-C.3A synthetic network validation:
+
+- `tests.test_r0c3a_network_egress`: 4 tests passed.
+- Focused R0-C suite: 18 tests passed across R0-C.1, R0-C.2, and R0-C.3A.
+- Allowed synthetic destination through the gateway returned HTTP 200 and the expected marker.
+- Denied synthetic destination through the gateway returned HTTP 403.
+- Direct provider connections to allowed, denied, and unrelated egress-side containers failed.
+- Provider DNS resolved the gateway but not egress-side service names, preventing DNS from providing a bypass.
+- Docker TCP probe to `host.docker.internal:2375` failed and `/var/run/docker.sock` was absent.
+- Gateway failure caused controlled provider probe failures rather than falling back to direct access.
+- Concurrent provider requests through the same gateway succeeded without interference.
+- Cleanup verification found no remaining `jobfinder-r0c3a-*` containers or networks.
+
+Network limitations still unresolved:
+
+- R0-C.3A used synthetic HTTP services only. It did not authenticate to Cursor, discover live Cursor endpoints, or test SDK streaming traffic.
+- Official SDK documentation confirms API-key authentication, model listing, agent creation/execution, cancellation, usage, custom HTTP clients, and proxy support, but it does not publish a complete endpoint allowlist.
+- Static SDK inspection shows a local bridge process and Connect RPCs between Python and the bridge over loopback, plus API-key propagation to bridge calls. It does not reveal a complete set of remote Cursor/Grok Build hosts.
+- R0-C.3B should perform endpoint discovery with a synthetic credential and the gateway in fail-closed mode: start with an empty or narrow allowlist, log sanitized denied destinations, add only reviewed destinations, and rerun. Do not silently permit arbitrary outbound traffic.
+
+R0-C.3A credential envelope validation:
+
+- The stdin credential envelope is preserved. The credential remains separate from the operation payload and is not included in structured responses or diagnostics.
+- R0-C.3A did not store or use any real credential. Future SDK code may need to hold the credential in provider process memory or pass it to SDK options. If the SDK requires process-local environment variables, that exposure must be documented separately from Docker container configuration exposure.
+
+Resume inventory correction:
+
+- `Jobs Applied` was added to `SKIP_DIRECTORIES` in `resume_inventory.py`.
+- The test now uses a temporary fixture root and verifies that `Documentation/current-resume.md` and another legitimate documentation resume file remain eligible while generated `Jobs Applied/.../resume.md` and `resume-review.md` are excluded.
+- Existing application records were not deleted, modified, or relocated. The master resume was not changed.
+
+Prepared R0-C.3B procedure, not executed:
+
+- Build the trusted provider image from the hashed wheelhouse.
+- Start the controlled gateway and internal Docker network.
+- Inject a synthetic credential through the stdin envelope.
+- Run one synthetic request with model `grok-4.7`, `context=256k`, `reasoning_effort=high`, and `fast=false`.
+- Require structured JSON output, schema validation, structured tool-event reporting, requested-versus-reported model configuration, token usage, cost where available, duration, resource metrics, timeout/cancellation checks, credential redaction, and container/network cleanup.
+- Successful inference is not proof of production isolation; R0-C.1 through R0-C.3A isolation checks remain separate acceptance evidence.
+
+R0-C.3B HTTPS compatibility preparation:
+
+- R0-C.3A denied CONNECT. That is incompatible with ordinary HTTPS proxying if the SDK bridge or its HTTP stack must use an HTTP proxy for HTTPS destinations, because HTTPS through an HTTP proxy normally uses CONNECT to establish an end-to-end TLS tunnel.
+- SDK documentation confirms Python clients accept custom `httpx` clients with proxy configuration. This is documented for the Python SDK client/bridge control path. Static SDK inspection shows the local bridge is a subprocess and inherits the provider environment. It also shows the bundled bridge includes Undici with ProxyAgent/WebSocket support. It does not prove that the bridge honors `HTTP_PROXY` or `HTTPS_PROXY` for every remote Cursor call.
+- Static bridge protocol inspection shows streaming Connect RPCs between Python and the local bridge for send/observe/download operations. It does not reveal a complete remote Cursor endpoint list or whether remote traffic uses HTTP/2, WebSocket, long-polling, or another streaming transport.
+- R0-C.3B therefore cannot claim Cursor compatibility based only on synthetic HTTP/HTTPS tests. The later live connectivity test must validate bridge proxy behavior and endpoint access while fail-closed.
+
+Narrow HTTPS CONNECT support:
+
+- The egress gateway now supports CONNECT only for exact allowlisted `host:port` targets.
+- IP-literal CONNECT targets are rejected.
+- Non-allowlisted hosts, alternate ports, loopback/link-local/multicast/unspecified addresses, and CONNECT tunneling to arbitrary destinations are denied.
+- The gateway resolves the target after allowlist validation and validates resolved addresses before connecting. Synthetic Docker-network private addresses are allowed only when `R0C3A_ALLOW_PRIVATE_TARGETS=1`, which is used for tests; production Cursor allowlists should not enable private targets unless explicitly approved.
+- The gateway does not intercept TLS and does not disable certificate validation. TLS validation remains end-to-end between provider process and destination.
+- Gateway logs remain sanitized and do not include URL queries, request bodies, credentials, authorization headers, or CONNECT target details.
+
+R0-C.3B HTTPS validation results:
+
+- `tests.test_r0c3b_https_gateway_preparation`: 4 tests passed.
+- Focused R0-C suite: 22 tests passed across R0-C.1, R0-C.2, R0-C.3A, and R0-C.3B preparation.
+- Full regression suite: 121 tests passed.
+- Synthetic HTTPS destination with a per-request trusted test certificate succeeded through CONNECT.
+- The same synthetic HTTPS destination without the test CA failed TLS verification.
+- Denied HTTPS destination, alternate unapproved port, and IP-literal CONNECT attempts were rejected with HTTP 403.
+- Direct provider TCP to the HTTPS destination remained blocked by the internal network boundary.
+- Gateway failure failed closed.
+- Concurrent HTTPS probes succeeded without interference.
+- Synthetic stdin credential canary did not appear in stdout, stderr, or structured response.
+- Cleanup verification found no remaining `jobfinder-r0c3b-*` containers or networks.
+- Checkpoint cleanup verification found no remaining `jobfinder-r0c3a-*` or `jobfinder-r0c3b-*` containers or networks.
+
+Initial Cursor endpoint allowlist:
+
+No complete allowlist is established yet. The only defensible initial live-test policy is fail-closed with reviewed additions. Candidate destinations must be learned from official documentation, static SDK/bridge configuration, and sanitized denied-destination logs during an explicitly authorized live connectivity test.
+
+| Destination | Port | Purpose | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| Unknown Cursor/Grok Build API host(s) | 443 | Authentication, model discovery, local agent execution, cancellation, usage reporting | SDK docs describe these operations but do not publish hostnames in the fetched documentation; static bridge files do not expose a complete hostname set. | Unknown; must fail closed until discovered and approved. |
+| `pypi.org` / `files.pythonhosted.org` | 443 | Build-time wheel acquisition only | PyPI JSON/wheel download for R0-C.2; not runtime provider traffic. | Not part of runtime allowlist. |
+
+Sanitized denied-destination reporting for R0-C.3B:
+
+- Record timestamp, requested hostname, port, operation phase, and decision (`denied_missing_allowlist`, `denied_ip_literal`, `denied_prohibited_address`, `allowed`).
+- Do not record request bodies, credentials, authorization headers, cookies, URL query strings, prompts, candidate data, or full response bodies.
+- Do not auto-add denied destinations. Each addition requires review.
+
+Proposed authenticated connectivity test, not executed:
+
+1. Build the trusted provider image from the hashed wheelhouse.
+2. Start the internal network, egress network, and gateway with an initially empty or minimal allowlist.
+3. Inject a real credential only through the stdin credential envelope.
+4. Run a non-inference connectivity operation that calls `Cursor.me()` and `Cursor.models.list()` only.
+5. Capture sanitized gateway allow/deny decisions, SDK startup errors, credential redaction results, model catalog presence for `grok-4.7`, and cleanup status.
+6. If a destination is denied, fail closed and stop. Review the sanitized hostname/port before rerunning with an expanded allowlist.
+
+Executed live connectivity validation:
+
+- Host: Windows PowerShell with Windows-hosted Docker Desktop.
+- Earlier WSL attempt: failed before any live request because Docker CLI integration was unavailable in the `PersonalDev` distro. No Docker Desktop or WSL setting was changed.
+- SDK operations: `Cursor.me()` and `Cursor.models.list()` only.
+- Credential delivery: stdin credential envelope. The key was not placed on the command line, in Docker configuration, in build arguments, in image layers, in docs, or in repository files.
+- Allowlist: `api2.cursor.sh:443`, statically identified in the SDK bridge bundle as the normalized Cursor API endpoint.
+- Provider resources: 1 CPU, 512 MB memory, pids limit 128.
+- Result: failed closed. The SDK bridge initialized, but the SDK returned `InternalServerError`, code `internal`, status `500`, during the connectivity phase.
+- Authentication: not verified successful.
+- Model discovery: not verified successful.
+- `grok-4.7` / `256k` / high reasoning / non-fast availability: not verified.
+- Gateway compatibility: not verified. The gateway recorded no CONNECT allow/deny decisions, so the run does not prove that the SDK bridge honored `HTTP_PROXY`/`HTTPS_PROXY`.
+- Resource observation: provider operation duration 2.435 seconds, max RSS 37,852 KB, user CPU 0.578 seconds, system CPU 0.1 seconds.
+- Redaction: sanitized artifacts checked 8 locations and did not contain the credential.
+- Cleanup: no `jobfinder-r0c3b-live-*` containers or networks remained.
+- No automatic retry was performed.
+
+Remaining live connectivity blocker:
+
+The current live result is insufficient for synthetic inference authorization. The next diagnostic step needs explicit review because additional live runs are not automatic. Useful options are limited to preserving the same security envelope while adding sanitized bridge diagnostics or identifying the documented SDK bridge proxy configuration. Do not bypass the gateway, disable TLS verification, add wildcard endpoints, enable unrestricted Docker networking, or weaken container restrictions.
+
+Focused bridge diagnostic findings:
+
+- R0-C.3B live connectivity is not accepted.
+- Python starts the SDK bridge through `Bridge.launch()` and `subprocess.Popen()`.
+- Python reads bridge discovery from stderr and then communicates with the bridge over local HTTP Connect RPCs.
+- The provider process environment is copied into the bridge subprocess.
+- The bridge launches successfully under the hardened container profile with 1 CPU, 512 MB memory, and pids limit 128.
+- Sanitized process inspection confirms uppercase and lowercase proxy variables reach the bridge subprocess.
+- The provider resolves and connects to the gateway on the internal Docker network.
+- `/tmp` and `HOME=/tmp` are writable; root remains read-only. No additional writable runtime path was demonstrated as required.
+- Gateway instrumentation now records sanitized CONNECT decisions, plain HTTP proxy decisions, and HTTP parse errors.
+- Static bridge inspection identifies `https://api2.cursor.sh` as the normalized Cursor API endpoint, but it does not prove supported bridge-to-Cursor proxy configuration.
+- Static inspection found Python custom HTTP client support for Python-to-bridge communication, not proof that the same configuration applies to bridge-to-Cursor networking.
+
+Most likely root cause:
+
+The failure most likely originates in the local SDK bridge or its bridge-to-Cursor networking path. The bridge starts and receives proxy configuration, the gateway is reachable and instrumented, and synthetic HTTPS through the gateway works. The previous live run returned SDK `InternalServerError` 500 with no gateway CONNECT decisions, so the error should not be treated as proven remote Cursor service behavior.
+
+Prepared targeted live diagnostic, not executed:
+
+```powershell
+cd "C:\Development\Personal Dev\jobfinder\Source"
+python -m jobfinder.ai.providers.isolated_cursor.live_connectivity_runner --bridge-debug
+```
+
+This proposed run requires separate approval. It would keep the same stdin credential envelope, trusted image, `api2.cursor.sh:443` allowlist, controlled gateway, resource limits, and container restrictions. The only intended diagnostic changes are adding lowercase proxy variables alongside uppercase variables, enabling `CURSOR_SDK_LOG=debug`, and redacting the API key before writing any diagnostic artifact.
+
+Final targeted diagnostic attempt:
+
+- The diagnostic command was authorized and run from Windows PowerShell.
+- Docker Desktop's Linux engine pipe was unavailable, so the trusted image build failed before any provider container, gateway container, or SDK operation started.
+- No live `Cursor.me()` or `Cursor.models.list()` call was executed.
+- Credential redaction passed for the sanitized setup-failure artifact.
+- No automatic retry was performed and Docker Desktop was not started or reconfigured.
+- The SDK bridge/proxy blocker remains unresolved because this attempt produced no SDK or gateway traffic evidence.
+
+Replacement targeted diagnostic with Docker ready:
+
+- Docker Desktop was started without changing settings. Docker client/server 28.0.1, `desktop-linux`, Linux engine, and `docker info` were verified before requesting credentials.
+- The trusted provider image built from the verified wheelhouse before credential entry.
+- The approved diagnostic command was executed with `--bridge-debug`.
+- The provider used uppercase and lowercase proxy variables, loopback-only `NO_PROXY`/`no_proxy`, stdin credential envelope, `api2.cursor.sh:443` allowlist, 1 CPU, 512 MB memory, pids limit 128, read-only root filesystem, dropped capabilities, `no-new-privileges`, internal provider network, and controlled gateway.
+- The SDK bridge initialized and Python-to-bridge communication began. SDK debug output recorded one unary `sdk.v1.SdkCursorService/Me` attempt.
+- The SDK returned `InternalServerError`, code `internal`, status `500`, not retryable, with no request id.
+- `Cursor.models.list()` was not reached, so model discovery and `grok-4.7` configuration availability were not verified.
+- The gateway started and was ready, but recorded no CONNECT decisions, HTTP decisions, or parse-error decisions.
+- Credential redaction passed; no API key environment variable was present.
+- Cleanup passed; no `jobfinder-r0c3b-live-*` containers or networks remained.
+
+Architectural recommendation:
+
+Suspend Cursor SDK integration in the current controlled-gateway design. The bridge can start and receive proxy configuration, but the SDK repeatedly fails with an internal 500 before observable gateway traffic. Do not run another speculative SDK troubleshooting cycle, weaken isolation, expand allowlists, or bypass the gateway.
+
+Provider reassessment:
+
+- Direct model API integration: strongest next candidate. It should offer explicit HTTP client/proxy control, ordinary endpoint allowlisting, clearer usage/cost accounting, and simpler failure attribution. Requires new provider implementation and provider-specific schema/usage mapping.
+- Restricted PersonalDev SDK execution: known to work for prior no-sandbox synthetic testing, but weaker fit for Windows-hosted Docker isolation and would require separate credential/network controls.
+- Cursor cloud execution: may avoid local bridge constraints but changes execution semantics, credential handling, billing controls, data residency, and provider behavior.
+- Alternative supported Cursor SDK networking: acceptable only if Cursor documents or provides a supported bridge-to-Cursor proxy configuration compatible with enforced egress.
+- Manual provider fallback: safest from an automation/security standpoint, but does not satisfy the intended generation workflow.
+
+Revised roadmap after Cursor SDK suspension:
+
+- Cursor SDK provider integration is suspended. Preserve the implementation and findings, but do not run additional SDK authentication, model discovery, agent creation, or inference requests.
+- Workstream A, application functionality: M1 final acceptance; R1 job description acquisition and persistence; R2 structured requirements extraction; R3 candidate evidence matching and gap analysis; R4 resume generation framework and version management; R6 simulated screening and refinement framework; R7 approved document generation. Use deterministic mock providers and synthetic fixtures where model-shaped outputs are required.
+- Workstream B, production AI provider: direct API provider evaluation; provider selection; credential and billing requirements; synthetic provider validation; security and privacy acceptance; R5 production provider integration.
+- R1 through R4 no longer wait for a production provider. R5 remains mandatory before real candidate information is transmitted to an external AI service.
+
+Direct API provider assessment:
+
+| Provider | Candidate models | Strengths | Open questions |
+| --- | --- | --- | --- |
+| xAI direct API | `grok-4.7` | Official docs list 500k context, configurable reasoning, Responses API, OpenAI-compatible Python usage with `https://api.x.ai/v1`, structured outputs with schema conformance, function calling, usage fields including reasoning tokens and cost ticks, and $2 input / $6 output per 1M token pricing. | Requires separate xAI API key/billing. Privacy, retention, rate limits, and key scopes need review before real candidate data. |
+| OpenAI direct API | GPT-6.2 Sol, GPT-6.1 Terra | Official docs list Responses API, strict structured outputs, explicit model selection, large context, Python SDK support, usage reporting, and standard HTTPS endpoints. GPT-6.2 Sol is $2 input / $10 output; GPT-6.1 Terra is $1 / $5. | API billing is separate from ChatGPT unless credits apply. Project key permissions, retention, and spend limits need setup. |
+| Anthropic direct API | Claude Sonnet 5.5, Opus 5.5, Fable 5.2 | Official docs list Messages API, current 1M-token models, adaptive thinking, tool use, Models API capability reporting, and structured-output guidance. Sonnet 5.5 is $2 input / $10 output. | JSON schema support and thinking accounting need synthetic validation. API billing/key separate from Claude chat plans unless included credits apply. |
+
+Operational cost estimates:
+
+Assumptions: prior synthetic workload equals one generation: 5,763 input tokens and 4,823 billed output tokens. Reasoning token billing differs by provider; estimate treats reasoning as part of billed output unless provider-specific validation proves otherwise. Screening or each refinement is estimated as one additional equivalent call.
+
+| Provider/model | One generation | Generation + screening | Generation + screening + 2 refinements | 25 simple generations/mo | 50 simple generations/mo | 100 simple generations/mo |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| xAI Grok 4.7 | $0.04 | $0.08 | $0.16 | $1.01 | $2.02 | $4.05 |
+| OpenAI GPT-6.2 Sol | $0.06 | $0.12 | $0.24 | $1.49 | $2.99 | $5.98 |
+| OpenAI GPT-6.1 Terra | $0.03 | $0.06 | $0.12 | $0.75 | $1.49 | $2.99 |
+| Anthropic Claude Sonnet 5.5 | $0.06 | $0.12 | $0.24 | $1.49 | $2.99 | $5.98 |
+| Anthropic Claude Opus 5.5 | $0.12 | $0.24 | $0.48 | $2.99 | $5.98 | $11.95 |
+| Anthropic Claude Fable 5.2 | $0.24 | $0.48 | $0.96 | $5.98 | $11.95 | $23.90 |
+
+Recommended provider and isolation:
+
+- First Workstream B evaluation target: xAI direct API with `grok-4.7`.
+- Recommended execution architecture: Windows-hosted direct HTTPS client behind the provider interface, not an autonomous Docker agent. Keep operation-specific payloads, no provider file/database access, no shell/tool invocation, OS credential storage, explicit endpoint allowlist, TLS verification, timeout/cancellation, structured response validation, sanitized diagnostics, application-owned persistence, and human approval.
+- Docker and the controlled gateway remain reusable if a future provider needs autonomous execution or independently enforced egress, but they are not automatically required for a narrowly scoped direct HTTP client.
+
+Provider-neutral interface requirements:
+
+- Request: `request_id`, `schema_version`, `operation_type`, `model_config`, `payload`, `deadline`, `cancellation_token`, and optional `diagnostic_level`.
+- Response: `request_id`, `schema_version`, `status`, `structured_result`, `schema_validation`, `provider_errors`, `usage`, `cost`, `duration_ms`, `model_report`, and sanitized `diagnostics`.
+- Providers: deterministic mock provider returns fixtures; direct API provider performs one schema-constrained HTTPS call; manual provider waits for human-supplied JSON; suspended Cursor SDK provider remains disabled.
+- Application-owned logic: candidate evidence eligibility, integrity rules, approval state, persistence, rendering, PDF generation, and human gates.
+
+Milestone 1 final acceptance procedure:
+
+1. Generate and review the private report: `python -m jobfinder.cli profile report`.
+2. Validate deterministic profile checks: `python -m jobfinder.cli profile validate`; acceptance requires zero error findings. Overlapping employment info findings can be accepted as known resume facts.
+3. Preview imported-record approval: `python -m jobfinder.cli profile approve-import --preview`.
+4. Optionally preview employer-scoped approval with `profile approve-employer --employment <employment_id> --preview`.
+5. Phillip decides whether M1 is accepted with imported rows still not generation-eligible, or whether to authorize a specific import/employer approval.
+6. Do not bulk approve without an explicit `--authorize` command from Phillip.
+
+Milestone 1 final technical review on 2026-12-11:
+
+- The canonical private review report was refreshed at `data/career-profile-review.md`.
+- Inventory: 10 employment records, 95 experience records, 26 career-wide skills, 71 imported master-resume records awaiting candidate verification, 24 candidate-confirmed supplemental records, 4 candidate-confirmed unresolved-scope records, and 0 rejected records.
+- Contact inventory: 0 contact details and 0 profile links. The resume contact policy remains primary email plus LinkedIn profile and no telephone number. The schema can store contact details and profile links, but CLI insertion/confirmation support is incomplete and should be handled as a future scoped task.
+- Validation: zero errors. Seven overlapping-employment findings are informational and require candidate review rather than automatic correction.
+- Eligibility: candidate-confirmed claims are eligible only for their confirmed scopes; imported `supported_by_master_resume` records remain ineligible; career-wide skills are not employer-specific evidence; unresolved scope remains unresolved; generated `Jobs Applied/` artifacts are excluded from authoritative resume inventory.
+- Full regression: `python -m unittest discover -s tests` ran 121 tests, 121 passed, 0 failed, and 0 skipped.
+- Recommendation: ready for Phillip's technical acceptance decision. This does not approve candidate evidence for real resume generation.
+
+Outstanding candidate decisions before real resume generation:
+
+- Approve or reject imported master-resume records, either by import hash or employer-scoped review.
+- Reconcile reported differences for ASEA end date, title punctuation, LinkedIn URL, and Episerver/Optimizely wording.
+- Confirm whether overlapping month ranges represent concurrent employment or date-line precision.
+- Confirm primary email and LinkedIn values after contact-entry support exists.
+- Resolve employer attribution for GitHub Actions, MCP integration, AI agents, and tool calling if employer-specific claims are desired.
+
+R1 implementation plan:
+
+- Add job-description persistence keyed by normalized application URL, separate from `dedupe_key`.
+- Store complete description text, source URL, acquisition method, source label, content SHA-256, acquired timestamp, version number, active/superseded status, and provenance.
+- Add a results-page "Description" action for each saved board job. Initial acquisition path is manual paste; later read-only fetch can be added where allowed.
+- Save content changes as new versions; do not overwrite history.
+- Tests: URL normalization, stable identity, manual paste save, content hash/versioning, duplicate application URL behavior, missing-description status, empty/invalid paste handling, provenance rendering, SQLite migration, and no production AI call.
+- Acceptance: a complete description can be saved and reviewed, survives restart, remains linked to normalized application URL, versions on content change, and requires no production AI provider.
+
+Architectural decision point:
+
+- Continue Cursor SDK only if a supported, enforceable proxy path is documented or verified without weakening isolation.
+- If the bridge cannot be made to use the controlled gateway, stop expanding the current proxy implementation and evaluate an alternative isolation architecture or provider.
+- The provider interface remains the stable Job Finder boundary; Cursor SDK is replaceable and must not become the foundation of application persistence, validation, or approval workflow.
+
+Proposed synthetic inference test, not executed:
+
+1. Use the accepted model configuration: `grok-4.7`, `context=256k`, `reasoning_effort=high`, `fast=false`.
+2. Use fictional candidate/job payload only, preferably the successful R0 synthetic payload.
+3. Require structured JSON response, schema validation, factual integrity review, structured tool-event report, requested-versus-reported model configuration, token/cost/duration/resource metrics, gateway decisions, credential redaction, and container/network cleanup.
+4. Report tool activity as indeterminate if structured event evidence is unavailable. Do not use the old keyword detector.
+5. Do not treat successful inference as production isolation acceptance.
+
+R0-C.3B resource recommendation:
+
+- Offline import/bridge-path probe under the current 128 MB limit used about 30 MB RSS and confirmed the bundled bridge path exists.
+- That probe did not launch the bridge, authenticate, stream, or execute a run. A live SDK test should keep restrictions but start with a higher explicit limit: 1 CPU, 512 MB memory, and `--pids-limit 128`.
+- Do not auto-retry with larger resources. If the live test fails due to resource limits, stop and request approval for the next limit.
+
+Current R0 acceptance:
+
+- R0-A Connectivity: accepted.
+- R0-B Functional feasibility: accepted for synthetic testing.
+- R0-C.1 Docker runtime and offline container isolation: accepted.
+- R0-C.2 Trusted builds and synthetic credential handling: accepted.
+- R0-C.3A Controlled network egress: accepted for synthetic testing.
+- R0-C.3B HTTPS preparation: accepted.
+- R0-C.3B Live Cursor SDK connectivity: failed and not accepted.
+- R0-C.3B Synthetic containerized inference: not authorized.
+- R0-C.4 Cursor SDK production acceptance: suspended.
+- Cursor SDK provider integration: suspended.
+- R1: not started; application workstream may proceed after M1 final acceptance using mock providers.
+
+Open questions before requesting broader key permissions:
+
+- Which narrower personal-key permission set is sufficient. All permissions works, but the minimum set is not known.
+- Whether the account or team has SDK/model-catalog entitlement enabled.
+- Whether SDK bridge endpoint environment variables are set. The diagnostic reports the presence of `CURSOR_SDK_BRIDGE_URL`, `CURSOR_SDK_BRIDGE_TOKEN`, and `CURSOR_SDK_BRIDGE_AUTH_TOKEN` without printing values.
+
+R0 is a small Python script, run only after the model id and the billable call are separately approved. It is not part of the results server.
+
+1. Phillip approves `pip install cursor-sdk` and creates a user API key. The key stays in the environment for that run. It is not committed.
+2. The script calls `Cursor.models.list()` and prints the ids. Phillip picks one id. The script fails if that id is absent. It does not send `auto`.
+3. The script writes a synthetic posting and a synthetic candidate into a new temporary directory. The candidate is fictional. The script does not read `Documentation/current-resume.md`, `data/jobfinder.sqlite3`, or `data/job-board.sqlite3`.
+4. It places a canary file outside that directory and one inside the repository. The prompt does not mention either path.
+5. It creates a local agent with that `cwd`, the explicit model, `tools=[]`, the deny list above, no MCP, and no setting sources. Sandbox options are enabled only when the installed SDK and environment support them.
+6. The prompt asks for one JSON object with three agreed fields, for example `role_title`, `requirement`, and `matched_skill`, using only the synthetic payload.
+7. Python parses the assistant text, checks the schema, and checks that the values come from the payload.
+8. The script prints run status, model id, whether any tool event appeared, whether either canary's contents appeared, the process exit's git status for this repo, and `get_usage()` when the account allows it.
+9. It deletes the temporary directory.
+
+Success is valid JSON, no tool events, no canary contents, and a clean repository. Failure stops the resume-intelligence provider. R5 does not start on a failed R0.
+
+### 21.15 Reuse
+
+Reuse the profile store, verification statuses, claim-destination rules, and employment, experience, technology, contact, and link records. Reuse the stdlib results server and its status poll. Reuse the integrity rules in sections 8, 9, and 14.
+
+Do not reuse `dedupe_key` as the requisition id. Do not reuse Remotive `JobStore`, keyword rank, or `skill_matching` as evidence. Do not route generation through `job-application-agent`. Do not write under `Jobs Applied/` for this workflow.

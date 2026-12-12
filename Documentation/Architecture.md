@@ -6,7 +6,7 @@ This document describes the application that exists today and the direction appr
 
 Job Finder is a local Python 3.11 command-line tool. Runtime dependencies are empty. HTTP uses the standard library. There is no account system, scheduler, or model client.
 
-`python -m jobfinder.cli ui` serves a localhost page at `http://127.0.0.1:8765/`. The page lists `Job Database/01-job-board-results/jobs.json`. Refresh runs the same no-auth board scan as `discover-job-boards` and merges the matches into that file. This is not the Milestone 7 review UI.
+`python -m jobfinder.cli ui` serves a localhost page at `http://127.0.0.1:8765/`. The page lists board jobs from `data/job-board.sqlite3`. That database is separate from the career profile in `data/jobfinder.sqlite3`. The first time the page or Refresh opens an empty job database, it copies `Job Database/01-job-board-results/jobs.json` into it. Refresh runs the same no-auth board scan as `discover-job-boards` and merges the matches into the SQLite file. The scan still updates the JSON file because the company-career commands read it. This is not the Milestone 7 review UI.
 
 Two discovery pipelines run side by side. They do not share a database.
 

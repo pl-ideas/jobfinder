@@ -1,18 +1,22 @@
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
 import threading
 from dataclasses import dataclass
+from datetime import date
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
+from jobfinder.board_job_store import BoardJobStore, resolve_board_job_database_path
 from jobfinder.daily_jobs import DailyJobRecord
-from jobfinder.daily_storage import job_board_database_path, load_daily_jobs, parse_daily_database
+from jobfinder.daily_storage import job_board_database_path
 from jobfinder.discovery import DailyDiscoveryResult, run_daily_discovery
-from jobfinder.job_board_site_lists import load_no_auth_sites, move_site_to_auth_required
+from jobfinder.job_board_site_lists import load_no_auth_sites
 
 ProgressCallback = Callable[[str], None]
 RefreshAction = Callable[..., DailyDiscoveryResult]
@@ -22,6 +26,84 @@ DEFAULT_PORT = 8765
 DEFAULT_LIMIT_PER_QUERY = 100
 DEFAULT_SEARCH_PAGE_COUNT = 5
 _PROGRESS_LIMIT = 40
+_US_STATES = {
+    "alabama": "AL",
+    "alaska": "AK",
+    "arizona": "AZ",
+    "arkansas": "AR",
+    "california": "CA",
+    "colorado": "CO",
+    "connecticut": "CT",
+    "delaware": "DE",
+    "florida": "FL",
+    "georgia": "GA",
+    "hawaii": "HI",
+    "idaho": "ID",
+    "illinois": "IL",
+    "indiana": "IN",
+    "iowa": "IA",
+    "kansas": "KS",
+    "kentucky": "KY",
+    "louisiana": "LA",
+    "maine": "ME",
+    "maryland": "MD",
+    "massachusetts": "MA",
+    "michigan": "MI",
+    "minnesota": "MN",
+    "mississippi": "MS",
+    "missouri": "MO",
+    "montana": "MT",
+    "nebraska": "NE",
+    "nevada": "NV",
+    "new hampshire": "NH",
+    "new jersey": "NJ",
+    "new mexico": "NM",
+    "new york": "NY",
+    "north carolina": "NC",
+    "north dakota": "ND",
+    "ohio": "OH",
+    "oklahoma": "OK",
+    "oregon": "OR",
+    "pennsylvania": "PA",
+    "rhode island": "RI",
+    "south carolina": "SC",
+    "south dakota": "SD",
+    "tennessee": "TN",
+    "texas": "TX",
+    "utah": "UT",
+    "vermont": "VT",
+    "virginia": "VA",
+    "washington": "WA",
+    "west virginia": "WV",
+    "wisconsin": "WI",
+    "wyoming": "WY",
+    "district of columbia": "DC",
+}
+_SALARY_UNITS = {
+    "YEAR": "annual",
+    "HOUR": "hour",
+    "MONTH": "month",
+    "WEEK": "week",
+    "DAY": "day",
+}
+_POSTING_BOARDS = (
+    ("linkedin.com", "LinkedIn"),
+    ("dice.com", "Dice"),
+    ("ziprecruiter.com", "ZipRecruiter"),
+    ("monster.com", "Monster"),
+    ("builtin.com", "Built In"),
+    ("greenhouse.io", "Greenhouse"),
+    ("ashbyhq.com", "Ashby"),
+    ("lever.co", "Lever"),
+    ("myworkdayjobs.com", "Workday"),
+    ("icims.com", "iCIMS"),
+    ("smartrecruiters.com", "SmartRecruiters"),
+    ("bamboohr.com", "BambooHR"),
+    ("breezy.hr", "Breezy"),
+    ("zohorecruit.com", "Zoho Recruit"),
+    ("applytojob.com", "JazzHR"),
+    ("adp.com", "ADP"),
+)
 
 
 @dataclass(frozen=True)
@@ -47,6 +129,7 @@ class RefreshStatus:
 def refresh_saved_board_jobs(
     *,
     output_dir: Path | None = None,
+    database_path: Path | None = None,
     limit_per_query: int = DEFAULT_LIMIT_PER_QUERY,
     search_page_count: int = DEFAULT_SEARCH_PAGE_COUNT,
     progress: ProgressCallback | None = None,
@@ -58,28 +141,30 @@ def refresh_saved_board_jobs(
         limit_per_query=limit_per_query,
         search_page_count=search_page_count,
         source_names=[site.name for site in sites],
-        stop_on_authentication_required=True,
+        stop_on_authentication_required=False,
         progress=progress,
     )
-    for site in result.authentication_required_sites:
-        move_site_to_auth_required(site)
+    store = BoardJobStore(resolve_board_job_database_path(database_path, output_dir))
+    store.initialize()
+    store.import_json_if_empty(job_board_database_path(output_dir=output_dir))
+    store.merge(result.jobs)
     return result
 
 
-def load_saved_board_results(output_dir: Path | None = None) -> SavedBoardResults:
-    path = job_board_database_path(output_dir=output_dir)
-    if not path.exists():
-        return SavedBoardResults(path, None, ())
-
+def load_saved_board_results(
+    output_dir: Path | None = None,
+    *,
+    database_path: Path | None = None,
+) -> SavedBoardResults:
+    path = resolve_board_job_database_path(database_path, output_dir)
     try:
-        payload = parse_daily_database(path)
-        generated = payload.get("generatedDate")
-        generated_date = str(generated) if generated else None
-        jobs = tuple(load_daily_jobs(path))
-    except (OSError, json.JSONDecodeError, ValueError) as error:
+        store = BoardJobStore(path)
+        store.initialize()
+        store.import_json_if_empty(job_board_database_path(output_dir=output_dir))
+        jobs = sort_jobs_by_posted_date(store.list_jobs())
+        return SavedBoardResults(path, store.generated_date(), jobs)
+    except (OSError, sqlite3.Error, ValueError) as error:
         return SavedBoardResults(path, None, (), error=str(error))
-
-    return SavedBoardResults(path, generated_date, jobs)
 
 
 class ResultsApp:
@@ -87,11 +172,13 @@ class ResultsApp:
         self,
         *,
         output_dir: Path | None = None,
+        database_path: Path | None = None,
         refresh_action: RefreshAction | None = None,
         limit_per_query: int = DEFAULT_LIMIT_PER_QUERY,
         search_page_count: int = DEFAULT_SEARCH_PAGE_COUNT,
     ) -> None:
         self.output_dir = output_dir
+        self.database_path = database_path
         self._refresh_action = refresh_action or refresh_saved_board_jobs
         self._limit_per_query = limit_per_query
         self._search_page_count = search_page_count
@@ -135,7 +222,10 @@ class ResultsApp:
         return True
 
     def page(self) -> str:
-        return render_results_page(load_saved_board_results(self.output_dir), self.status())
+        return render_results_page(
+            load_saved_board_results(self.output_dir, database_path=self.database_path),
+            self.status(),
+        )
 
     def status_json(self) -> str:
         current = self.status()
@@ -189,6 +279,7 @@ class ResultsApp:
         try:
             result = self._refresh_action(
                 output_dir=self.output_dir,
+                database_path=self.database_path,
                 limit_per_query=self._limit_per_query,
                 search_page_count=self._search_page_count,
                 progress=self._note,
@@ -240,7 +331,7 @@ def render_results_page(results: SavedBoardResults, status: RefreshStatus) -> st
     title = "Job Finder"
     button = "<button type=\"submit\" disabled>Refresh</button>" if status.running else "<button type=\"submit\">Refresh</button>"
     rows = "\n".join(_job_row(job) for job in results.jobs) or (
-        "<tr><td colspan=\"8\">No saved jobs yet.</td></tr>"
+        "<tr><td colspan=\"7\">No saved jobs yet.</td></tr>"
     )
     generated = escape(results.generated_date or "unknown")
     database_error = f"<p class=\"error\">{escape(results.error)}</p>" if results.error else ""
@@ -256,8 +347,14 @@ def render_results_page(results: SavedBoardResults, status: RefreshStatus) -> st
     p, li {{ line-height: 1.4; }}
     form {{ margin: 16px 0; }}
     button {{ font: inherit; padding: 8px 16px; }}
-    table {{ border-collapse: collapse; width: 100%; }}
+    table {{ border-collapse: collapse; width: 100%; table-layout: fixed; }}
     th, td {{ border-bottom: 1px solid #ddd; text-align: left; padding: 8px; vertical-align: top; }}
+    th.posted, td.posted {{ width: 7rem; white-space: nowrap; }}
+    th.company, td.company {{ width: 12%; }}
+    th.source, td.source {{ width: 12rem; }}
+    th.location, td.location {{ width: 16rem; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+    th.mode, td.mode {{ width: 6rem; }}
+    th.salary, td.salary {{ width: 11rem; max-width: 11rem; white-space: normal; }}
     th {{ background: #f6f6f6; }}
     a {{ color: #0b4f8a; }}
     .meta, .status {{ color: #333; }}
@@ -274,18 +371,17 @@ def render_results_page(results: SavedBoardResults, status: RefreshStatus) -> st
   <form method="post" action="/refresh">
     {button}
   </form>
-  <p class="meta">Refresh scans the no-auth boards and merges matches into this file. It does not log in or apply.</p>
+  <p class="meta">Refresh scans the no-auth boards and merges matches into this database. It does not log in or apply.</p>
   <table>
     <thead>
       <tr>
-        <th>Rank</th>
-        <th>Title</th>
-        <th>Company</th>
-        <th>Source</th>
-        <th>Location</th>
-        <th>Work mode</th>
-        <th>Classification</th>
-        <th>Salary</th>
+        <th class="posted">Posted</th>
+        <th class="title">Title</th>
+        <th class="company">Company</th>
+        <th class="source">Source</th>
+        <th class="location">Location</th>
+        <th class="mode">Work mode</th>
+        <th class="salary">Salary</th>
       </tr>
     </thead>
     <tbody>
@@ -314,24 +410,163 @@ def _status_details(status: RefreshStatus) -> str:
     return "<ul>\n" + "\n".join(parts) + "\n</ul>"
 
 
+def posting_board_name(job: DailyJobRecord) -> str:
+    """Return the board that hosts the application, not the board that was scanned."""
+    destination = _destination_url(job.applicationUrl or job.jobUrl)
+    host = urlparse(destination).netloc.lower().removeprefix("www.")
+    for suffix, name in _POSTING_BOARDS:
+        if host == suffix or host.endswith(f".{suffix}"):
+            return name
+    if host:
+        return host
+    return job.source or "Unknown"
+
+
+def format_usd_salary(value: str | None) -> str:
+    """Show a stored salary string as US dollars."""
+    if not value or not value.strip():
+        return ""
+    text = value.strip()
+    currency = re.match(r"^([A-Za-z]{3})\b", text)
+    if currency and currency.group(1).upper() != "USD":
+        return text
+
+    amounts: list[int | float] = []
+    for match in re.finditer(
+        r"\$?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(\.[0-9]+)?\s*(k)?",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        number = match.group(1).replace(",", "")
+        decimals = match.group(2) or ""
+        amount: int | float = float(f"{number}{decimals}") if decimals else int(number)
+        if match.group(3):
+            amount *= 1000
+        amounts.append(amount)
+    if not amounts:
+        return text
+
+    shown = [_usd_amount(amount) for amount in amounts[:2]]
+    if len(shown) == 2 and shown[0] == shown[1]:
+        body = shown[0]
+    elif len(shown) == 2:
+        body = f"{shown[0]} -\n{shown[1]}"
+    else:
+        body = shown[0]
+    unit = _salary_unit(text)
+    return f"{body} / {unit}" if unit else body
+
+
+def posted_on(value: str | None) -> date | None:
+    """Return the calendar date the origin site says the job was posted."""
+    if not value or not str(value).strip():
+        return None
+    text = str(value).strip()
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def sort_jobs_by_posted_date(jobs: list[DailyJobRecord] | tuple[DailyJobRecord, ...]) -> tuple[DailyJobRecord, ...]:
+    """Newest origin posted date first. Jobs with no posted date stay at the end."""
+
+    def key(job: DailyJobRecord) -> tuple[bool, int, str, str]:
+        posted = posted_on(job.datePosted)
+        return (
+            posted is None,
+            -(posted.toordinal()) if posted is not None else 0,
+            job.companyName.casefold(),
+            job.jobTitle.casefold(),
+        )
+
+    return tuple(sorted(jobs, key=key))
+
+
+def format_posted_date(value: str | None) -> str:
+    posted = posted_on(value)
+    return f"{posted.month}-{posted.day:02d}-{posted.year}" if posted is not None else ""
+
+
+def short_location(value: str | None) -> str:
+    """Keep the first place, abbreviated, when a job lists several locations."""
+    if not value or not value.strip():
+        return ""
+    places: list[str] = []
+    for part in value.split(";"):
+        place = _short_place(part)
+        if place and place not in places:
+            places.append(place)
+    if not places:
+        return ""
+    if len(places) == 1:
+        return places[0]
+    return f"{places[0]} +{len(places) - 1}"
+
+
 def _job_row(job: DailyJobRecord) -> str:
     title = escape(job.jobTitle or "Untitled")
     href = _safe_href(job.applicationUrl or job.jobUrl)
     title_cell = f'<a href="{escape(href, quote=True)}">{title}</a>' if href else title
-    salary = escape(job.salary or "")
-    location = escape(job.location or "")
+    location = short_location(job.location)
+    location_title = f' title="{escape(job.location or "", quote=True)}"' if job.location else ""
+    salary = "<br>".join(escape(line) for line in format_usd_salary(job.salary).split("\n"))
     return (
         "<tr>"
-        f"<td>{job.rank}</td>"
-        f"<td>{title_cell}</td>"
-        f"<td>{escape(job.companyName)}</td>"
-        f"<td>{escape(job.source)}</td>"
-        f"<td>{location}</td>"
-        f"<td>{escape(job.workMode)}</td>"
-        f"<td>{escape(job.classification)}</td>"
-        f"<td>{salary}</td>"
+        f'<td class="posted">{escape(format_posted_date(job.datePosted))}</td>'
+        f'<td class="title">{title_cell}</td>'
+        f'<td class="company">{escape(job.companyName)}</td>'
+        f'<td class="source">{escape(posting_board_name(job))}</td>'
+        f'<td class="location"{location_title}>{escape(location)}</td>'
+        f'<td class="mode">{escape(job.workMode)}</td>'
+        f'<td class="salary">{salary}</td>'
         "</tr>"
     )
+
+
+def _usd_amount(amount: int | float) -> str:
+    if isinstance(amount, float) and not amount.is_integer():
+        return f"${amount:,.2f}"
+    return f"${int(amount):,}"
+
+
+def _salary_unit(text: str) -> str:
+    match = re.search(r"\b(YEAR|HOUR|MONTH|WEEK|DAY)\b", text, flags=re.IGNORECASE)
+    if match:
+        return _SALARY_UNITS[match.group(1).upper()]
+    if re.search(r"/hr\b|\bhourly\b|\bper hour\b", text, flags=re.IGNORECASE):
+        return "hour"
+    if re.search(r"/yr\b|\byearly\b|\bper year\b|\ba year\b", text, flags=re.IGNORECASE):
+        return "year"
+    return ""
+
+
+def _short_place(place: str) -> str:
+    text = place.strip()
+    text = re.sub(r",?\s*(USA|U\.S\.A\.|United States|US|U\.S\.)\s*$", "", text, flags=re.IGNORECASE).strip(" ,")
+    if not text:
+        return "USA"
+    match = re.match(r"^(.*?),\s*([A-Za-z .]+)$", text)
+    if match:
+        city = match.group(1).strip(" ,")
+        region = match.group(2).strip()
+        abbreviation = _US_STATES.get(region.casefold())
+        if abbreviation:
+            return f"{city}, {abbreviation}" if city else abbreviation
+        if re.fullmatch(r"[A-Za-z]{2}", region):
+            return f"{city}, {region.upper()}" if city else region.upper()
+    abbreviation = _US_STATES.get(text.casefold())
+    if abbreviation:
+        return abbreviation
+    return text
+
+
+def _destination_url(url: str) -> str:
+    decoded = unquote(url.strip())
+    starts = [match.start() for match in re.finditer(r"https?://", decoded, flags=re.IGNORECASE)]
+    if len(starts) >= 2:
+        return decoded[starts[-1] :].split()[0].rstrip(").,]")
+    return decoded
 
 
 def _safe_href(url: str) -> str | None:

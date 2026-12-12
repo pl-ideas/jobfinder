@@ -530,8 +530,22 @@ class BulkApprovalTests(unittest.TestCase):
     def test_resume_inventory_lists_only_document_resumes(self) -> None:
         from jobfinder.profile.resume_inventory import inventory_resumes
 
-        paths = [item.path for item in inventory_resumes()]
-        self.assertEqual(paths, ["Documentation/current-resume.md"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documentation = root / "Documentation"
+            documentation.mkdir()
+            (documentation / "current-resume.md").write_text(SYNTHETIC_RESUME, encoding="utf-8")
+            (documentation / "resume-notes.md").write_text("Additional resume notes.", encoding="utf-8")
+            application_dir = root / "Jobs Applied" / "software-engineer"
+            application_dir.mkdir(parents=True)
+            (application_dir / "resume.md").write_text("Generated application resume.", encoding="utf-8")
+            (application_dir / "resume-review.md").write_text("Generated application review.", encoding="utf-8")
+
+            paths = [item.path for item in inventory_resumes(root)]
+
+        self.assertEqual(paths, ["Documentation/current-resume.md", "Documentation/resume-notes.md"])
+        self.assertNotIn("Jobs Applied/software-engineer/resume.md", paths)
+        self.assertNotIn("Jobs Applied/software-engineer/resume-review.md", paths)
 
 
 def import_resume(store: ProfileStore, text: str) -> None:

@@ -8,6 +8,8 @@ Format: `Site Name | URL | Notes`
 
 * Built In | <https://builtin.com/jobs> | Excellent technology-company coverage.
 * Dice | <https://www.dice.com/jobs> | Strong fit for .NET, cloud and enterprise engineering.
+* Indeed | <https://www.indeed.com/> | Huge volume; useful for discovery, but verify listings.
+* LinkedIn Jobs | <https://www.linkedin.com/jobs/> | Huge volume; essential source.
 * We Work Remotely | <https://weworkremotely.com/> | Particularly valuable because remote work is the target.
 * Remote OK | <https://remoteok.com/> | Remote-first and technology-heavy.
 * Welcome to the Jungle | <https://www.welcometothejungle.com/> | Curated technology/startup jobs; incorporates the former Otta platform.

@@ -270,6 +270,33 @@ class LinkedInJobsSource(PublicJobBoardSource):
         return super().requires_authentication(page_html) or "join linkedin" in text or "authwall" in text
 
 
+class ZipRecruiterSource(PublicJobBoardSource):
+    display_name = "ZipRecruiter"
+
+    def search_url(self, term: str) -> str:
+        return "https://www.ziprecruiter.com/jobs-search?" + urlencode({"search": term, "location": "Remote"})
+
+    def is_probable_job_url(self, url: str) -> bool:
+        parsed = urlparse(url)
+        path = parsed.path.lower()
+        if "ziprecruiter.com" not in parsed.netloc:
+            return False
+        if path.startswith("/jobs-search"):
+            return False
+        return "/jobs/" in path or "/job/" in path or "jid" in parse_qs(parsed.query)
+
+
+class MonsterSource(PublicJobBoardSource):
+    display_name = "Monster"
+
+    def search_url(self, term: str) -> str:
+        return "https://www.monster.com/jobs/search?" + urlencode({"q": term, "where": "Remote"})
+
+    def is_probable_job_url(self, url: str) -> bool:
+        parsed = urlparse(url)
+        return "monster.com" in parsed.netloc and "/job-openings/" in parsed.path.lower()
+
+
 class WellfoundSource(PublicJobBoardSource):
     display_name = "Wellfound"
     login_gated = True
@@ -583,5 +610,7 @@ def _source_host(source: str) -> str:
         "Indeed": "indeed.com",
         "LinkedIn Jobs": "linkedin.com",
         "Wellfound": "wellfound.com",
+        "ZipRecruiter": "ziprecruiter.com",
+        "Monster": "monster.com",
     }
     return hosts.get(source, "")

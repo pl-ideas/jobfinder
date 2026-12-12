@@ -15,6 +15,8 @@ from jobfinder.sources.web_boards import (
     PublicJobBoardSource,
     SourceScanResult,
     WellfoundSource,
+    ZipRecruiterSource,
+    MonsterSource,
 )
 
 ProgressCallback = Callable[[str], None]
@@ -35,6 +37,8 @@ def default_sources() -> list[PublicJobBoardSource]:
         DiceSource(),
         IndeedSource(),
         LinkedInJobsSource(),
+        ZipRecruiterSource(),
+        MonsterSource(),
         WellfoundSource(),
     ]
 

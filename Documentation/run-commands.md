@@ -14,7 +14,7 @@ Show the saved stage-1 jobs and refresh them from this computer:
 python -m jobfinder.cli ui
 ```
 
-Open `http://127.0.0.1:8765/`. Refresh runs the same scan as `discover-job-boards --limit-per-query 100 --search-pages 5`, then reloads `Job Database\01-job-board-results\jobs.json`. The page does not log in or apply. Run the command in your own terminal, then open that address in a browser.
+Open `http://127.0.0.1:8765/`. The page reads `data\job-board.sqlite3`. Refresh runs the same scan as `discover-job-boards --limit-per-query 100 --search-pages 5` and merges matches into that database. An empty database is filled once from `Job Database\01-job-board-results\jobs.json`. The Source column shows the board from the application link, such as Greenhouse, Ashby, Dice, or LinkedIn. The page does not log in or apply. Run the command in your own terminal, then open that address in a browser.
 
 ## Quick Full Pipeline
 

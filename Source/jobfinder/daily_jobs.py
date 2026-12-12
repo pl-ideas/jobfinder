@@ -267,6 +267,8 @@ def _host_for_source(source: str) -> str:
         "indeed": "indeed.com",
         "linkedin jobs": "linkedin.com",
         "wellfound": "wellfound.com",
+        "ziprecruiter": "ziprecruiter.com",
+        "monster": "monster.com",
     }
     return hosts.get(source_key, "")
 

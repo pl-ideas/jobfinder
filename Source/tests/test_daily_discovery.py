@@ -1244,13 +1244,33 @@ class SearchPageTests(unittest.TestCase):
     def test_later_pages_use_the_board_page_parameter(self) -> None:
         from urllib.parse import parse_qs, urlparse
 
-        from jobfinder.sources.web_boards import BuiltInSource, DiceSource, IndeedSource, LinkedInJobsSource, WellfoundSource
+        from jobfinder.sources.web_boards import (
+            BuiltInSource,
+            DiceSource,
+            IndeedSource,
+            LinkedInJobsSource,
+            MonsterSource,
+            WellfoundSource,
+            ZipRecruiterSource,
+        )
 
         self.assertEqual(parse_qs(urlparse(BuiltInSource().search_page_url(".NET Developer", 5)).query)["page"], ["5"])
         self.assertEqual(parse_qs(urlparse(DiceSource().search_page_url(".NET Developer", 5)).query)["page"], ["5"])
         self.assertEqual(parse_qs(urlparse(WellfoundSource().search_page_url(".NET Developer", 5)).query)["page"], ["5"])
         self.assertEqual(parse_qs(urlparse(IndeedSource().search_page_url("C# Developer", 5)).query)["start"], ["40"])
         self.assertEqual(parse_qs(urlparse(LinkedInJobsSource().search_page_url("C# Developer", 3)).query)["start"], ["50"])
+        self.assertEqual(parse_qs(urlparse(ZipRecruiterSource().search_page_url("Software Engineer", 5)).query)["page"], ["5"])
+        self.assertEqual(parse_qs(urlparse(MonsterSource().search_page_url("Software Engineer", 5)).query)["page"], ["5"])
+
+    def test_ziprecruiter_and_monster_recognize_job_links(self) -> None:
+        from jobfinder.sources.web_boards import MonsterSource, ZipRecruiterSource
+
+        ziprecruiter = ZipRecruiterSource()
+        monster = MonsterSource()
+        self.assertTrue(ziprecruiter.is_probable_job_url("https://www.ziprecruiter.com/jobs/software-engineer-remote-1"))
+        self.assertFalse(ziprecruiter.is_probable_job_url("https://www.ziprecruiter.com/jobs-search?search=Software+Engineer"))
+        self.assertTrue(monster.is_probable_job_url("https://www.monster.com/job-openings/software-engineer-remote--123"))
+        self.assertFalse(monster.is_probable_job_url("https://www.monster.com/jobs/search?q=Software+Engineer"))
 
     def test_scan_walks_five_pages_and_stops_when_listings_repeat(self) -> None:
         from jobfinder.sources.web_boards import BuiltInSource

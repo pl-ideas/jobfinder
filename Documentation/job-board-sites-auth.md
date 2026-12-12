@@ -6,8 +6,6 @@ Format: `Site Name | URL | Notes`
 
 ## Active Sites
 
-* LinkedIn Jobs | <https://www.linkedin.com/jobs/> | Huge volume; essential source.
-* Indeed | <https://www.indeed.com/> | Huge volume; useful for discovery, but verify listings.
 * Wellfound | <https://wellfound.com/jobs> | Excellent startup/technology positions.
 
 ## Browser-Login Flow
