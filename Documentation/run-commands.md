@@ -6,6 +6,16 @@ Run commands from the `Source` directory:
 cd "c:\Development\Personal Dev\JobFinder\Source"
 ```
 
+## Local results page
+
+Show the saved stage-1 jobs and refresh them from this computer:
+
+```powershell
+python -m jobfinder.cli ui
+```
+
+Open `http://127.0.0.1:8765/`. Refresh runs the same scan as `discover-job-boards --limit-per-query 100 --search-pages 5`, then reloads `Job Database\01-job-board-results\jobs.json`. The page does not log in or apply. Run the command in your own terminal, then open that address in a browser.
+
 ## Quick Full Pipeline
 
 Run all four stages in order:

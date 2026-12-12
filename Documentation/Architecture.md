@@ -4,7 +4,9 @@ This document describes the application that exists today and the direction appr
 
 ## Existing functionality
 
-Job Finder is a local Python 3.11 command-line tool. There is no web application, account system, scheduler, or model client. Runtime dependencies are empty. HTTP uses the standard library.
+Job Finder is a local Python 3.11 command-line tool. Runtime dependencies are empty. HTTP uses the standard library. There is no account system, scheduler, or model client.
+
+`python -m jobfinder.cli ui` serves a localhost page at `http://127.0.0.1:8765/`. The page lists `Job Database/01-job-board-results/jobs.json`. Refresh runs the same no-auth board scan as `discover-job-boards` and merges the matches into that file. This is not the Milestone 7 review UI.
 
 Two discovery pipelines run side by side. They do not share a database.
 

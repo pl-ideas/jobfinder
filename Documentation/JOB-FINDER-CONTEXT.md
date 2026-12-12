@@ -11,7 +11,7 @@ Scope of verification: repository files, local JSON databases, and the local uni
 
 Job Finder is a local Python 3.11 command-line tool that discovers remote software-development jobs, normalizes them, filters them against a markdown skill and exclusion profile, ranks them by keyword overlap, and stores the results as JSON. A separate, older command fetches the public Remotive API into SQLite and applies CLI keyword filters.
 
-There is no web application, no authentication, no scheduler, and no LLM integration. Discovery still reads the hand-written markdown as keyword lists. Milestone 1 also imports that same file into a private structured career profile. It does not generate resumes, track applications, or keep job-description text after a scan.
+A localhost results page lists stage-1 jobs and can rerun the no-auth board scan. There is no account system, no scheduler, and no LLM integration. The Milestone 7 review UI is not built. Discovery still reads the hand-written markdown as keyword lists. Milestone 1 also imports that same file into a private structured career profile. It does not generate resumes, track applications, or keep job-description text after a scan.
 
 The active discovery workflow is a four-stage JSON pipeline. Stored data was last generated on 2026-08-19: 70 board jobs, 55 verified company homepages, 49 career pages, and 32 company-career jobs. Full descriptions are not in those files. Re-ranking or resume tailoring against the current database is not possible without fetching the source pages again.
 
@@ -104,7 +104,7 @@ Job Finder is one local process. There is no frontend, backend service, or deplo
 | Area | What exists |
 | --- | --- |
 | Language | Python 3.11+. Package version 0.1.0. |
-| UI | CLI stdout only. No routes or screens. |
+| UI | CLI, plus `python -m jobfinder.cli ui` at `http://127.0.0.1:8765/`. That page lists stage-1 JSON and refreshes it with the no-auth scan. The Milestone 7 review UI is not built. |
 | HTTP | `urllib.request` GET of public pages and the Remotive JSON API. |
 | Persistence | SQLite for `fetch`. JSON files for discovery stages. |
 | API owned by this app | None. |
@@ -495,7 +495,7 @@ The constraints that the current code does not enforce, and that a later design 
 - Read `current-resume.md` through a new structured projection. Keep the markdown as the authored master until a deliberate migration. Do not let a generator be the writer of that file.
 - Keep `evaluate_job_skills()` as a pre-filter or a test oracle. Do not let it be the only alignment engine for tailoring.
 - A new local artifact family (for example under a dedicated directory, not inside the master resume) can hold job-specific markdown, evaluation JSON, and approval state, keyed by job URL plus a version id.
-- CLI subcommands match the current architecture. A UI is explicitly out of the MVP in `Goal.md` and is not started.
+- CLI subcommands match the current architecture. A basic localhost results page now lists stage-1 jobs. The Milestone 7 review UI in `Goal.md` is still not started.
 
 ### Architectural constraints
 

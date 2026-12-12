@@ -16,6 +16,7 @@ Verified in source and in the 2026-11-29 audit:
 - Discovery snapshots under `Job Database/`, last generated 2026-08-19.
 - `Source/tests/test_daily_discovery.py`.
 - Milestone 1 career profile package at `Source/jobfinder/profile/`, with a private database at `data/jobfinder.sqlite3`. Discovery ranking still reads the markdown resume.
+- A localhost results page at `python -m jobfinder.cli ui`. It lists stage-1 jobs and can rerun the no-auth board scan. Milestone 7, the review UI, is still not started.
 
 Company-career discovery is implemented. `Documentation/Goal.md` still lists automatic applying as a non-goal. That non-goal remains in force.
 

@@ -17,6 +17,7 @@ from jobfinder.sources import RemotiveSource
 from jobfinder.sources.base import JobSource
 from jobfinder.storage import JobStore
 from jobfinder.profile.commands import register_profile_commands, run_profile_command
+from jobfinder.results_ui import serve_results_ui
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -49,6 +50,10 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.command == "profile":
         run_profile_command(args)
+        return
+
+    if args.command == "ui":
+        serve_results_ui(output_dir=args.output_dir, port=args.port)
         return
 
     parser.print_help()
@@ -146,6 +151,13 @@ def build_parser() -> argparse.ArgumentParser:
     verified_jobs.add_argument("--limit-pages-per-company", type=int, default=100)
     verified_jobs.add_argument("--quiet", action="store_true", help="Suppress progress messages during discovery.")
 
+    ui = subparsers.add_parser(
+        "ui",
+        help="Show saved stage-1 jobs in a local page and refresh them with the no-auth scan.",
+    )
+    ui.add_argument("--output-dir", type=Path, help="Root Job Database directory.")
+    ui.add_argument("--port", type=int, default=8765, help="Local port. Defaults to 8765.")
+
     register_profile_commands(subparsers)
     return parser
 
@@ -186,7 +198,7 @@ def run_discover_daily(args: argparse.Namespace, *, board_sites=None, update_aut
     result = run_daily_discovery(
         output_dir=args.output_dir,
         limit_per_query=args.limit_per_query,
-        search_page_count=args.search_page_count,
+        search_page_count=args.search_pages,
         source_names=source_names,
         stop_on_authentication_required=not args.continue_after_auth_checkpoint,
         progress=None if args.quiet else print_progress,
