@@ -44,6 +44,7 @@ def run_daily_discovery(
     output_dir: Path | None = None,
     generated_on: date | None = None,
     limit_per_query: int = 100,
+    search_page_count: int = 5,
     source_names: list[str] | None = None,
     stop_on_authentication_required: bool = True,
     progress: ProgressCallback | None = None,
@@ -60,7 +61,12 @@ def run_daily_discovery(
 
     for source in _selected_sources(source_names):
         _report(progress, f"Scanning {source.display_name}.")
-        result = _scan_source(source, limit_per_query=limit_per_query, progress=progress)
+        result = _scan_source(
+            source,
+            limit_per_query=limit_per_query,
+            search_page_count=search_page_count,
+            progress=progress,
+        )
         if result.authentication_required:
             authentication_required_sites.append(result.source)
             if stop_on_authentication_required:
@@ -95,10 +101,15 @@ def _scan_source(
     source: PublicJobBoardSource,
     *,
     limit_per_query: int,
+    search_page_count: int,
     progress: ProgressCallback | None = None,
 ) -> SourceScanResult:
     try:
-        return source.scan(limit_per_query=limit_per_query, progress=progress)
+        return source.scan(
+            limit_per_query=limit_per_query,
+            search_page_count=search_page_count,
+            progress=progress,
+        )
     except Exception as error:  # noqa: BLE001 - source failures must not destroy other boards' results.
         return SourceScanResult(source.display_name, failed_reason=str(error))
 

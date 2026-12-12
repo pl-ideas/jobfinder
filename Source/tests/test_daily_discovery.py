@@ -1232,6 +1232,55 @@ class CompanyCareersTests(unittest.TestCase):
         self.assertEqual(len(result.jobs), 1)
 
 
+class SearchPageTests(unittest.TestCase):
+    def test_first_page_keeps_the_original_search_url(self) -> None:
+        from jobfinder.sources.web_boards import BuiltInSource, DiceSource
+
+        builtin = BuiltInSource()
+        dice = DiceSource()
+        self.assertEqual(builtin.search_page_url("Software Engineer", 1), builtin.search_url("Software Engineer"))
+        self.assertEqual(dice.search_page_url("Software Engineer", 1), dice.search_url("Software Engineer"))
+
+    def test_later_pages_use_the_board_page_parameter(self) -> None:
+        from urllib.parse import parse_qs, urlparse
+
+        from jobfinder.sources.web_boards import BuiltInSource, DiceSource, IndeedSource, LinkedInJobsSource, WellfoundSource
+
+        self.assertEqual(parse_qs(urlparse(BuiltInSource().search_page_url(".NET Developer", 5)).query)["page"], ["5"])
+        self.assertEqual(parse_qs(urlparse(DiceSource().search_page_url(".NET Developer", 5)).query)["page"], ["5"])
+        self.assertEqual(parse_qs(urlparse(WellfoundSource().search_page_url(".NET Developer", 5)).query)["page"], ["5"])
+        self.assertEqual(parse_qs(urlparse(IndeedSource().search_page_url("C# Developer", 5)).query)["start"], ["40"])
+        self.assertEqual(parse_qs(urlparse(LinkedInJobsSource().search_page_url("C# Developer", 3)).query)["start"], ["50"])
+
+    def test_scan_walks_five_pages_and_stops_when_listings_repeat(self) -> None:
+        from jobfinder.sources.web_boards import BuiltInSource
+
+        requested: list[str] = []
+        pages = {
+            1: '<a href="https://builtin.com/job/one">One</a>',
+            2: '<a href="https://builtin.com/job/two">Two</a>',
+            3: '<a href="https://builtin.com/job/two">Two</a>',
+        }
+
+        def fetcher(url: str) -> str:
+            requested.append(url)
+            if "/job/" in url:
+                return "<html></html>"
+            from urllib.parse import parse_qs, urlparse
+
+            page = int(parse_qs(urlparse(url).query).get("page", ["1"])[0])
+            return pages.get(page, pages[3])
+
+        BuiltInSource().scan(search_page_count=5, limit_per_query=10, fetcher=fetcher)
+        search_pages = [url for url in requested if "/job/" not in url]
+        self.assertEqual(sum("page=3" in url for url in search_pages), 1)
+        self.assertFalse(any("page=4" in url for url in search_pages))
+        self.assertEqual(
+            [url for url in requested if "/job/" in url],
+            ["https://builtin.com/job/one", "https://builtin.com/job/two"],
+        )
+
+
 class FakeSource:
     def __init__(
         self,
@@ -1246,7 +1295,7 @@ class FakeSource:
         self.authentication_required = authentication_required
         self.failed_reason = failed_reason
 
-    def scan(self, *, limit_per_query: int = 100, progress=None) -> SourceScanResult:
+    def scan(self, *, limit_per_query: int = 100, search_page_count: int = 5, progress=None) -> SourceScanResult:
         if progress is not None:
             progress(f"{self.display_name}: fake progress.")
         return SourceScanResult(

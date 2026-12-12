@@ -91,7 +91,7 @@ python -m jobfinder.cli discover-job-boards-auth
 
 `discover-daily` is an alias for the no-auth stage 1 scan.
 
-The command prints progress while it scans: output target, current site, current search term, candidate listing count, detail pages reviewed, collected job counts, dedupe count, and saved JSON path. Use `--quiet` to suppress progress messages, or `--limit-per-query` to cap detail pages reviewed per search term during development.
+The command prints progress while it scans: output target, current site, current search term and results page, candidate listing count, detail pages reviewed, collected job counts, dedupe count, and saved JSON path. Use `--quiet` to suppress progress messages. `--search-pages` sets how many results pages to request per search term and defaults to 5. A repeated or empty later page ends that search early. `--limit-per-query` caps detail pages reviewed on each results page.
 
 During extraction, the scanner reads available job-description text and compares it with `Documentation\current-skills.md` and `Documentation\job-exclusions.md`. Remote jobs with meaningful current-skill matches are kept. Jobs with only excluded-stack indicators are filtered out. Jobs that mention both current skills and excluded technologies are kept so incidental excluded technologies do not discard otherwise relevant matches.
 

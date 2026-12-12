@@ -1,0 +1,14 @@
+---
+description: Route /apply-for-job to the job application agent
+alwaysApply: true
+---
+
+# Apply-for-job routing
+
+When the user invokes `/apply-for-job`, the parent agent extracts the job URL and delegates once to the `job-application-agent` subagent. The parent passes the URL unchanged and does not run the workflow.
+
+`job-application-agent` reads `.cursor/skills/apply-for-job/SKILL.md` and executes it. That agent does not delegate the skill to another agent.
+
+If `job-application-agent` cannot be launched on its pinned model, stop and report the limitation. Do not run the workflow on a substitute agent or model.
+
+Workflow, approval, privacy, and validation rules stay in the skill. This rule does not replace them.

@@ -1,0 +1,1 @@
+Example Systems is hiring a Platform Engineer. The role requires Python, written status reports, and maintenance of an internal HTTP API. Preferred experience includes test automation. This fixture is synthetic and is not a live job posting.

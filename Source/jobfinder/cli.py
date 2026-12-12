@@ -16,11 +16,12 @@ from jobfinder.models import JobPosting
 from jobfinder.sources import RemotiveSource
 from jobfinder.sources.base import JobSource
 from jobfinder.storage import JobStore
+from jobfinder.profile.commands import register_profile_commands, run_profile_command
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.command == "fetch":
         run_fetch(args)
@@ -44,6 +45,10 @@ def main() -> None:
 
     if args.command == "discover-verified-jobs":
         run_discover_verified_jobs(args)
+        return
+
+    if args.command == "profile":
+        run_profile_command(args)
         return
 
     parser.print_help()
@@ -73,6 +78,12 @@ def build_parser() -> argparse.ArgumentParser:
     discover.add_argument("--output-dir", type=Path, help="Directory for the daily JSON database.")
     discover.add_argument("--limit-per-query", type=int, default=100)
     discover.add_argument(
+        "--search-pages",
+        type=int,
+        default=5,
+        help="Results pages to request for each search term. Defaults to 5.",
+    )
+    discover.add_argument(
         "--continue-after-auth-checkpoint",
         action="store_true",
         help="Record login-required sites and continue to later sources instead of stopping.",
@@ -84,6 +95,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     discover_alias.add_argument("--output-dir", type=Path, help="Root Job Database directory.")
     discover_alias.add_argument("--limit-per-query", type=int, default=100)
+    discover_alias.add_argument(
+        "--search-pages",
+        type=int,
+        default=5,
+        help="Results pages to request for each search term. Defaults to 5.",
+    )
     discover_alias.add_argument(
         "--continue-after-auth-checkpoint",
         action="store_true",
@@ -129,6 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     verified_jobs.add_argument("--limit-pages-per-company", type=int, default=100)
     verified_jobs.add_argument("--quiet", action="store_true", help="Suppress progress messages during discovery.")
 
+    register_profile_commands(subparsers)
     return parser
 
 
@@ -168,6 +186,7 @@ def run_discover_daily(args: argparse.Namespace, *, board_sites=None, update_aut
     result = run_daily_discovery(
         output_dir=args.output_dir,
         limit_per_query=args.limit_per_query,
+        search_page_count=args.search_page_count,
         source_names=source_names,
         stop_on_authentication_required=not args.continue_after_auth_checkpoint,
         progress=None if args.quiet else print_progress,

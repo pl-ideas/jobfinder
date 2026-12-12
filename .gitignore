@@ -1,0 +1,66 @@
+# Milestone 0 ignore rules.
+# Patterns below apply to untracked paths. They do not untrack files already in Git.
+# They do not remove copies already stored in Git history.
+
+# Private tailored resumes, application answers, and generated PDFs.
+# The pattern does not untrack a file that is already in the index.
+/Jobs Applied/
+
+# Resume-intelligence operational data: profile database, exports, and model transcripts.
+/data/
+
+# Local databases created by fetch (often ./jobfinder.sqlite3) or by future tools.
+# No SQLite file is tracked today. Source-controlled SQL schemas are not matched.
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite3-journal
+*.sqlite-wal
+*.sqlite3-wal
+*.sqlite-shm
+*.sqlite3-shm
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Credentials and local environment files.
+# A future .env.example may be tracked; real env files may not.
+.env
+.env.*
+!.env.example
+*.pem
+credentials.json
+secrets.json
+
+# Python virtual environments and packaging artifacts.
+.venv/
+venv/
+env/
+ENV/
+*.egg-info/
+.eggs/
+dist/
+build/
+*.egg
+
+# Python caches and test artifacts.
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Local editor and OS artifacts.
+.idea/
+.vscode/
+*.log
+.DS_Store
+Thumbs.db
+*.swp

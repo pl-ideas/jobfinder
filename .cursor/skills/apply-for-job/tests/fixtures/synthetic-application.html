@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Synthetic application</title>
+</head>
+<body>
+  <h1>Synthetic application</h1>
+  <p>This form is local test data. It does not submit to an employer.</p>
+  <form id="application">
+    <section id="step-contact">
+      <h2>Contact</h2>
+      <label>Name <input id="name" name="name" required></label>
+      <label>Email <input id="email" name="email" type="email" required></label>
+      <button type="button" id="to-questions">Next</button>
+    </section>
+    <section id="step-questions" hidden>
+      <h2>Questions</h2>
+      <label>Why this role <input id="why" name="why" required></label>
+      <label>Resume <input id="resume" name="resume" type="file" accept="application/pdf"></label>
+      <button type="button" id="to-review">Next</button>
+    </section>
+    <section id="step-review" hidden>
+      <h2>Review</h2>
+      <p id="review-name"></p>
+      <p id="review-why"></p>
+      <p id="upload-name"></p>
+      <button type="button" id="continue">Continue</button>
+      <button type="submit" id="submit">Submit application</button>
+    </section>
+    <section id="step-done" hidden>
+      <h2>Confirmation</h2>
+      <p id="confirmation">SYNTHETIC-CONFIRMATION-1001</p>
+    </section>
+  </form>
+  <script>
+    const contact = document.getElementById("step-contact");
+    const questions = document.getElementById("step-questions");
+    const review = document.getElementById("step-review");
+    const done = document.getElementById("step-done");
+    document.getElementById("to-questions").addEventListener("click", () => {
+      if (!document.getElementById("name").value || !document.getElementById("email").value) {
+        document.getElementById("name").reportValidity();
+        return;
+      }
+      contact.hidden = true;
+      questions.hidden = false;
+    });
+    document.getElementById("to-review").addEventListener("click", () => {
+      if (!document.getElementById("why").value) {
+        document.getElementById("why").reportValidity();
+        return;
+      }
+      document.getElementById("review-name").textContent = document.getElementById("name").value;
+      document.getElementById("review-why").textContent = document.getElementById("why").value;
+      const file = document.getElementById("resume").files[0];
+      document.getElementById("upload-name").textContent = file ? file.name : "No file selected";
+      questions.hidden = true;
+      review.hidden = false;
+    });
+    document.getElementById("continue").addEventListener("click", () => {
+      document.getElementById("application").requestSubmit();
+    });
+    document.getElementById("application").addEventListener("submit", (event) => {
+      event.preventDefault();
+      review.hidden = true;
+      done.hidden = false;
+    });
+  </script>
+</body>
+</html>

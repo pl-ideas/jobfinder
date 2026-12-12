@@ -11,7 +11,7 @@ cd "c:\Development\Personal Dev\JobFinder\Source"
 Run all four stages in order:
 
 ```powershell
-python -m jobfinder.cli discover-job-boards --limit-per-query 100
+python -m jobfinder.cli discover-job-boards --limit-per-query 100 --search-pages 5
 python -m jobfinder.cli discover-job-boards-auth
 python -m jobfinder.cli verify-company-sites --limit-companies 100
 python -m jobfinder.cli discover-career-pages
@@ -25,7 +25,7 @@ Each stage automatically uses the latest JSON file from the previous stage unles
 Scan supported no-auth job boards and merge results into the stage 1 JSON file:
 
 ```powershell
-python -m jobfinder.cli discover-job-boards --limit-per-query 100
+python -m jobfinder.cli discover-job-boards --limit-per-query 100 --search-pages 5
 ```
 
 This command uses:
@@ -33,6 +33,8 @@ This command uses:
 ```text
 Documentation\job-board-sites-no-auth.md
 ```
+
+Each search term requests up to five results pages. `--search-pages` changes that depth. A search stops before the fifth page when a later page contains no new job links. `--limit-per-query` still caps how many links are opened from each individual results page.
 
 `discover-daily` is an alias for the same no-auth scan.
 
@@ -227,3 +229,60 @@ LIMIT_REACHED
 POSSIBLE_JS_PAGINATION
 FAILED
 ```
+
+## Career Profile
+
+Run these from the `Source` directory. They read `Documentation/current-resume.md` and write only under `data/`. They do not change discovery commands.
+
+```powershell
+python -m jobfinder.cli profile init
+python -m jobfinder.cli profile import-resume
+python -m jobfinder.cli profile apply-supplements
+python -m jobfinder.cli profile show
+python -m jobfinder.cli profile list-employment
+python -m jobfinder.cli profile list-experience
+python -m jobfinder.cli profile list-skills
+python -m jobfinder.cli profile list-unresolved
+python -m jobfinder.cli profile list-unresolved-scope
+python -m jobfinder.cli profile confirm EXPERIENCE_ID
+python -m jobfinder.cli profile reject EXPERIENCE_ID
+python -m jobfinder.cli profile associate EXPERIENCE_ID --employment EMPLOYMENT_ID
+python -m jobfinder.cli profile approve-import --preview
+python -m jobfinder.cli profile approve-import --authorize "I approve the imported master resume records for this source hash"
+python -m jobfinder.cli profile approve-employer --employment EMPLOYMENT_ID --preview
+python -m jobfinder.cli profile approve-employer --employment EMPLOYMENT_ID --authorize "I approve the imported records for this employer and source hash"
+python -m jobfinder.cli profile validate
+python -m jobfinder.cli profile report
+python -m jobfinder.cli profile export
+```
+
+`profile report` writes `data/career-profile-review.md`. `profile export` writes `data/exports/career-profile.json`. Add `--db` to point at another SQLite file. `approve-import` and `approve-employer` write only when `--authorize` is present. `--preview` does not confirm records. Approval of one source hash does not confirm records imported from a different hash.
+
+## Apply-for-job skill
+
+This is a Cursor skill, not a `jobfinder` CLI command. It does not change discovery, ranking, Remotive, or the career profile.
+
+Invoke it in Cursor with a job posting URL:
+
+```text
+/apply-for-job https://example.com/careers/senior-software-engineer
+```
+
+The parent agent is instructed to delegate to `job-application-agent`. The workflow is `.cursor/skills/apply-for-job/SKILL.md`. The pinned model in `.cursor/agents/job-application-agent.md` is `grok-4.7[effort=high,fast=false]`. The implementation session could not launch that agent: its subagent list contained only Cursor's built-in types. If a later session also rejects it, stop and do not run the workflow on another agent or model.
+
+The skill asks for resume approval before it fills an application, and for a second approval before submission. Generated files go under `Jobs Applied/`, which is gitignored. `Documentation/current-resume.md` is read and not written.
+
+Local checks, from the repository root:
+
+```powershell
+python -m unittest discover -s ".cursor/skills/apply-for-job/tests" -v
+```
+
+Deterministic helpers:
+
+```powershell
+python .cursor/skills/apply-for-job/scripts/apply_for_job.py validate-url "https://example.com/careers/role"
+python .cursor/skills/apply-for-job/scripts/apply_for_job.py status --application "Jobs Applied/<folder>"
+```
+
+The status command is how an interrupted application is resumed. It does not submit anything. Browser limits, including the lack of a verified PDF upload command, are in `.cursor/skills/apply-for-job/browser.md`.

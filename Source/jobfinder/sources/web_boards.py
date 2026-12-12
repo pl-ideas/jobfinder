@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlencode, urljoin, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 from urllib.request import Request, urlopen
 
 from jobfinder.daily_jobs import DailyJobRecord, classify_work_mode, is_relevant_remote_development_job
@@ -23,6 +23,7 @@ SEARCH_TERMS = (
     ".NET Software Engineer",
     "C# Developer",
 )
+DEFAULT_SEARCH_PAGE_COUNT = 5
 
 ProgressCallback = Callable[[str], None]
 
@@ -39,53 +40,83 @@ class PublicJobBoardSource:
     display_name: str
     login_gated: bool = False
 
-    def scan(self, *, limit_per_query: int = 100, progress: ProgressCallback | None = None) -> SourceScanResult:
+    def scan(
+        self,
+        *,
+        limit_per_query: int = 100,
+        search_page_count: int = DEFAULT_SEARCH_PAGE_COUNT,
+        progress: ProgressCallback | None = None,
+        fetcher: Callable[[str], str] | None = None,
+    ) -> SourceScanResult:
+        if search_page_count < 1:
+            raise ValueError("search_page_count must be at least 1.")
+        fetch = fetcher or fetch_html
         jobs: list[DailyJobRecord] = []
         seen_urls: set[str] = set()
         skill_profile = load_default_skill_profile()
         ranking_profile = load_default_ranking_profile()
 
         for term in SEARCH_TERMS:
-            search_url = self.search_url(term)
-            _report(progress, f"{self.display_name}: searching \"{term}\" remote jobs.")
-            try:
-                search_html = fetch_html(search_url)
-            except FetchAuthenticationRequired:
-                return SourceScanResult(self.display_name, jobs, authentication_required=True)
-            except FetchError as error:
-                _report(progress, f"{self.display_name}: failed while searching \"{term}\": {error}")
-                return SourceScanResult(self.display_name, jobs, failed_reason=str(error))
-
-            if self.requires_authentication(search_html):
-                return SourceScanResult(self.display_name, jobs, authentication_required=True)
-
-            detail_urls = self.extract_detail_urls(search_html, search_url)[:limit_per_query]
-            total_detail_urls = len(detail_urls)
-            _report(
-                progress,
-                f"{self.display_name}: found {total_detail_urls} candidate listing URLs for \"{term}\".",
-            )
-            for reviewed_count, detail_url in enumerate(detail_urls, start=1):
-                if detail_url in seen_urls:
-                    continue
-                seen_urls.add(detail_url)
+            for page_number in range(1, search_page_count + 1):
+                search_url = self.search_page_url(term, page_number)
+                _report(
+                    progress,
+                    f"{self.display_name}: searching \"{term}\" remote jobs, results page {page_number}.",
+                )
                 try:
-                    detail_html = fetch_html(detail_url)
-                except (FetchError, FetchAuthenticationRequired):
+                    search_html = fetch(search_url)
+                except FetchAuthenticationRequired:
+                    if page_number == 1:
+                        return SourceScanResult(self.display_name, jobs, authentication_required=True)
+                    _report(progress, f"{self.display_name}: page {page_number} for \"{term}\" requires authentication. Stopping this search.")
+                    break
+                except FetchError as error:
+                    if page_number == 1:
+                        _report(progress, f"{self.display_name}: failed while searching \"{term}\": {error}")
+                        return SourceScanResult(self.display_name, jobs, failed_reason=str(error))
+                    _report(progress, f"{self.display_name}: page {page_number} for \"{term}\" failed. Stopping this search.")
+                    break
+
+                if self.requires_authentication(search_html):
+                    if page_number == 1:
+                        return SourceScanResult(self.display_name, jobs, authentication_required=True)
+                    _report(progress, f"{self.display_name}: page {page_number} for \"{term}\" requires authentication. Stopping this search.")
+                    break
+
+                detail_urls = self.extract_detail_urls(search_html, search_url)[:limit_per_query]
+                new_urls = [url for url in detail_urls if url not in seen_urls]
+                if page_number > 1 and not new_urls:
+                    _report(
+                        progress,
+                        f"{self.display_name}: page {page_number} for \"{term}\" had no new listings. Stopping this search.",
+                    )
+                    break
+                total_detail_urls = len(detail_urls)
+                _report(
+                    progress,
+                    f"{self.display_name}: found {total_detail_urls} candidate listing URLs for \"{term}\" on page {page_number}.",
+                )
+                for reviewed_count, detail_url in enumerate(detail_urls, start=1):
+                    if detail_url in seen_urls:
+                        continue
+                    seen_urls.add(detail_url)
+                    try:
+                        detail_html = fetch(detail_url)
+                    except (FetchError, FetchAuthenticationRequired):
+                        _report(
+                            progress,
+                            f"{self.display_name}: reviewed {reviewed_count}/{total_detail_urls} detail pages for "
+                            f"\"{term}\"; skipped an inaccessible listing.",
+                        )
+                        continue
+
+                    extracted_jobs = self.extract_jobs(detail_html, detail_url, skill_profile, ranking_profile)
+                    jobs.extend(extracted_jobs)
                     _report(
                         progress,
                         f"{self.display_name}: reviewed {reviewed_count}/{total_detail_urls} detail pages for "
-                        f"\"{term}\"; skipped an inaccessible listing.",
+                        f"\"{term}\"; {len(jobs)} extracted jobs so far.",
                     )
-                    continue
-
-                extracted_jobs = self.extract_jobs(detail_html, detail_url, skill_profile, ranking_profile)
-                jobs.extend(extracted_jobs)
-                _report(
-                    progress,
-                    f"{self.display_name}: reviewed {reviewed_count}/{total_detail_urls} detail pages for "
-                    f"\"{term}\"; {len(jobs)} extracted jobs so far.",
-                )
 
         relevant_jobs = [job for job in jobs if is_relevant_remote_development_job(job)]
         _report(
@@ -97,6 +128,13 @@ class PublicJobBoardSource:
 
     def search_url(self, term: str) -> str:
         raise NotImplementedError
+
+    def search_page_url(self, term: str, page_number: int) -> str:
+        """Return the results URL for a 1-based page. Page 1 stays the original search URL."""
+
+        if page_number <= 1:
+            return self.search_url(term)
+        return with_query_params(self.search_url(term), {"page": page_number})
 
     def extract_detail_urls(self, page_html: str, base_url: str) -> list[str]:
         links = LinkParser.collect(page_html, base_url)
@@ -200,6 +238,11 @@ class IndeedSource(PublicJobBoardSource):
     def search_url(self, term: str) -> str:
         return "https://www.indeed.com/jobs?" + urlencode({"q": term, "l": "Remote"})
 
+    def search_page_url(self, term: str, page_number: int) -> str:
+        if page_number <= 1:
+            return self.search_url(term)
+        return with_query_params(self.search_url(term), {"start": (page_number - 1) * 10})
+
     def is_probable_job_url(self, url: str) -> bool:
         parsed = urlparse(url)
         query = parse_qs(parsed.query)
@@ -212,6 +255,11 @@ class LinkedInJobsSource(PublicJobBoardSource):
 
     def search_url(self, term: str) -> str:
         return "https://www.linkedin.com/jobs/search/?" + urlencode({"keywords": term, "location": "Remote"})
+
+    def search_page_url(self, term: str, page_number: int) -> str:
+        if page_number <= 1:
+            return self.search_url(term)
+        return with_query_params(self.search_url(term), {"start": (page_number - 1) * 25})
 
     def is_probable_job_url(self, url: str) -> bool:
         parsed = urlparse(url)
@@ -244,6 +292,15 @@ class FetchError(RuntimeError):
 
 class FetchAuthenticationRequired(RuntimeError):
     pass
+
+
+def with_query_params(url: str, params: dict[str, str | int]) -> str:
+    parsed = urlparse(url)
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    for key, value in params.items():
+        query[key] = [str(value)]
+    pairs = [(key, value) for key, values in query.items() for value in values]
+    return urlunparse(parsed._replace(query=urlencode(pairs)))
 
 
 def fetch_html(url: str) -> str:
