@@ -8,6 +8,7 @@
 
 # Resume-intelligence operational data: profile database, exports, and model transcripts.
 /data/
+/Source/data/
 
 # Local databases created by fetch (often ./jobfinder.sqlite3) or by future tools.
 # No SQLite file is tracked today. Source-controlled SQL schemas are not matched.

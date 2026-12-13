@@ -1,17 +1,17 @@
 # Job Finder Project Context
 
-Audit date: 2026-11-29. Milestone 0 and Milestone 1 notes were added the same day. Current status was updated on 2026-12-11.  
+Audit date: 2026-11-29. Milestone 0 and Milestone 1 notes were added the same day. Current status was updated on 2026-12-12.  
 Baseline commit: `93aa6056008bbef1382c6ee9ee196fad8ef71d5a` on `main`.  
 Working tree at the original audit: clean. After the audit, the architecture proposal, this context file, Milestone 0 documentation, `.gitignore`, and the Milestone 1 career profile package are uncommitted. Discovery ranking source is unchanged.  
 The approved plan is `Documentation/JOB-FINDER-ARCHITECTURE-PROPOSAL.md`. Milestone status is `Documentation/Progress.md`.
 
 Scope of verification: repository files, local JSON databases, and the local unit-test suite. No live job-board, company-site, Remotive, Bing, or model-provider requests were made for this audit.
 
-## Current status — 2026-12-11
+## Current status — 2026-12-12
 
 Job Finder is a local Python 3.11 command-line program with an empty dependency list. HTTP uses the standard library. There is no account system, scheduler, or model client. Automatic job application is out of scope.
 
-Milestone 0 is accepted. Milestone 1, the career profile, is implemented and has completed final technical review. The recommendation is ready for Phillip's technical acceptance decision. Candidate evidence approval is a separate decision and has not been granted. The remaining resume-intelligence work is split into application functionality and production provider workstreams. The working tree has not been committed.
+Milestone 0 is accepted. Milestone 1 technical architecture is accepted. Candidate evidence approval is a separate decision and has not been granted. R1 job description acquisition and persistence is accepted. R1.1 automated job description acquisition is implemented offline and pauses R5.2C live validation until human review. R2 structured job requirements extraction and review is accepted. R3 candidate evidence matching and gap analysis is accepted. R4 integrity-gated resume generation and version management is accepted. R5.1 direct xAI API provider implementation and offline validation is accepted as offline provider infrastructure. R5.2A live xAI provider preparation is accepted for setup/connectivity. R5.2B is accepted for technical provider integration; semantic review remains outstanding because the success artifact did not retain the structured requirements. R5.2C offline UI integration is implemented. UI-1, UI-1.1, and UI-1.2 are accepted. Live production activation, additional live inference, R5.3 through R5.6, R6, and R7 are not authorized. Cursor SDK integration remains suspended. The preferred production provider candidate is the direct xAI API. The working tree has not been committed.
 
 `Documentation/current-resume.md` is the only resume in the repository. It is read-only. Generators, imports, and the results page must not write it.
 
@@ -21,7 +21,7 @@ Milestone 0 is accepted. Milestone 1, the career profile, is implemented and has
 | --- | --- | --- |
 | Master resume | `Documentation/current-resume.md` | Hand-written resume. Discovery ranking still reads this file as keyword text. |
 | Career profile | `data/jobfinder.sqlite3` | Imported employment, experience, technologies, and verification. Private and gitignored. |
-| Board jobs | `data/job-board.sqlite3` | The job list shown by the results page. Private and gitignored. |
+| Board jobs, R1/R1.1 descriptions, R2 requirements, R3 matches, and R4 resumes | `data/job-board.sqlite3` | The job list shown by the results page, immutable job-description versions, automatic acquisition attempts, structured requirements analyses, candidate match reports, and tailored resume versions. Private and gitignored. |
 | Discovery JSON | `Job Database/01` through `04` | Stage files. Company-career commands still read these. Stage 1 does not keep full job descriptions. |
 
 The career profile was imported from the master resume and has not been bulk-approved. Rows with status `supported_by_master_resume` are not eligible for a generated resume until the candidate confirms them. A career-wide skill is not evidence of work at a named employer. The real profile must not be bulk-approved unless the candidate explicitly authorizes that command.
@@ -51,9 +51,19 @@ If one board asks for a login, that board is skipped and the others continue. Th
 
 The page lists saved jobs newest posted date first. The Posted column is the date on the origin posting, displayed as `M-DD-YYYY`, for example `8-19-2026`. Jobs with no posted date stay at the bottom. The Source column is the board in the application link, such as Greenhouse or Dice, not only the board that was scanned. Rank and classification are not shown.
 
+R1 adds a Description column to the same page. `Add` opens the Description workspace for jobs with no saved description. `View / Edit` opens the saved description and version history. R1.1 automatically starts one bounded background public acquisition attempt when an unsaved job workspace is opened, displays progress, stores retrieved text only as a review draft, and keeps explicit `Retrieve Job Description` and `Refresh Description` actions available. Manual paste remains the fallback. Failed or completed acquisition attempts are not repeated on every page load, and saved/manual descriptions are not overwritten. R2 adds a Requirements column. Requirements states are unavailable, analyze, review, approved, outdated, or failed. R3 adds a Candidate Match column. Candidate Match states are unavailable, analyze, view match, outdated, or failed. R4 adds a Resume column. Resume states are unavailable, generate, review, validation failed, approved, outdated, or failed. The page does not perform live AI extraction unless a separately authorized provider flow is enabled and explicitly authorized per request.
+
 Duplicates are one row per company and title. Punctuation, `Inc`/`LLC`, and `.NET` versus `dotnet` do not make a second row. The kept copy prefers a more direct application link, then a higher keyword rank. Refresh does not delete jobs that were absent from the latest scan.
 
 Keyword rank is overlap with the markdown skill and resume notes. It is not an employer ATS score and it is not a tailored-resume match.
+
+R1.1 live-source readiness review hardened public description retrieval before live validation. Hostnames are resolved and all IPv4/IPv6 answers are checked for private, loopback, link-local, reserved, multicast, or unspecified destinations. Redirect destinations are validated before following, redirects are bounded, response size is enforced while reading, TLS certificate verification remains enabled, and requests do not carry cookies, credentials, candidate data, resume data, or AI-provider payloads.
+
+The first proposed live acquisition target is the saved Acuity, Inc. `Software Engineer` Built In record. Read-only local database inspection found posting URL `https://builtin.com/job/software-engineer/13213682`, application redirect URL `https://builtin.com/job/software-engineer/13213682?handler=ApplyRedirect`, source `Built In`, and no saved description. The acquisition service tries the posting URL first, so it can validate against the actual posting page without changing the canonical application URL.
+
+R1.1 readiness validation used mocked transports and isolated fictional browser data only: focused acquisition/UI tests ran 61 tests, 61 passed; full regression ran 209 tests, 209 passed. Live acquisition remains stopped at the human authorization checkpoint.
+
+After the first authorized Acuity acquisition succeeded, the Description workspace review UI was refined without issuing another live request. Retrieved drafts now show the actual acquisition method in the primary status line, render a sanitized formatted preview by default, and keep a larger canonical editor under `Edit Description`. Saving unchanged acquired text preserves its acquisition provenance; saving edited acquired text records a `manual_correction` version. Existing acquisition history and saved immutable versions are not retroactively altered. Focused description-review tests ran 63 tests, 63 passed; full regression ran 211 tests, 211 passed.
 
 ### Resume intelligence
 
@@ -62,6 +72,116 @@ Section 21 of `Documentation/JOB-FINDER-ARCHITECTURE-PROPOSAL.md` is approved, i
 Accepted shape: Resume column on the existing results page; persistent requests; Cursor behind a provider interface after R0; resume data in `data/jobfinder.sqlite3`; JSON canonical, Markdown rendered from it; approved PDF blobs with SHA-256; DOCX on demand; no permanent resume files; explicit approval; read-only master resume; two automatic refinement passes; one worker. `/apply-for-job` stays separate.
 
 The board list still collapses company plus title into `dedupe_key` and then deletes and reinserts every row. Resume identity is the normalized application URL captured when the request is created. `dedupe_key` is only a hint back to the current board row. Discovery is not being redesigned. A posting that merge already dropped is not recoverable as its own requisition.
+
+R5.1 implements the direct xAI provider infrastructure without enabling live execution. The shared provider code lives in `Source/jobfinder/ai/xai_provider.py`; the persistent request lifecycle lives in `Source/jobfinder/ai/provider_execution.py`. The existing deterministic providers remain the only active UI execution path. Requirements and resume pages display production-provider status as disabled until a later explicit live-validation approval. No real API key is created or retrieved during R5.1.
+
+Official xAI documentation reviewed on 2026-12-12 documents the public Responses API at `https://api.x.ai/v1`, Bearer authentication, `POST /v1/responses`, structured output through `text.format` with `json_schema`, `grok-4.7` availability, configurable reasoning, usage fields with cached and reasoning token accounting, and public API pricing dated 2026-12-08. Grok Build Fast pricing is not the public direct API pricing.
+
+R5.1 credential strategy prefers Windows Credential Manager target `jobfinder/xai-api-key` for production use and dependency-injected synthetic credentials for tests. API keys must not be stored in SQLite, source, committed configuration, Markdown, logs, browser responses, job descriptions, resume records, or provider history.
+
+R5.2A adds preparation for live validation only. The helper module `Source/jobfinder/ai/xai_live_validation.py` can check the Windows Credential Manager target locally, run a separately authorized non-inference connectivity check against `GET /v1/api-key` and `GET /v1/models`, and run one separately authorized fictional requirements extraction request. None of those live commands has been executed.
+
+Official R5.2A documentation findings: `https://docs.grok.com/developers/rest-api-reference/inference` lists `https://api.x.ai` with Bearer auth; `https://docs.grok.com/developers/rest-api-reference/inference/models` documents `GET /v1/models`; `https://docs.grok.com/developers/rest-api-reference/inference/other` documents `GET /v1/api-key`; `https://docs.grok.com/developers/rest-api-reference/inference/responses` documents `POST /v1/responses`, `store`, `tools`, and `parallel_tool_calls`; `https://docs.grok.com/developers/advanced-api-usage/regions` documents the US endpoint; `https://docs.grok.com/developers/faq/security` documents 30-day default retention, no training without permission, and team-level ZDR.
+
+The first live synthetic request should use global endpoint `https://api.x.ai/v1`, `grok-4.7`, reasoning `medium`, `max_output_tokens=4096`, structured JSON schema, `store=false`, no tools, no web search, no function calling, no parallel tool calls, timeout 120 seconds, one request, and no automatic retries. The previous $0.01 estimate is too low for the maximum configured response; R5.2A recommends a $0.05 human-approved estimate limit. This is an application estimate, not a provider-enforced spending cap.
+
+R5.2A follow-up status: account setup, $5 prepaid API credit balance, Windows Credential Manager setup, local credential retrieval, and live non-inference connectivity validation succeeded. The first live synthetic requirements extraction timed out. No retry was run. The old helper wrote no failure diagnostic for the POST, so no HTTP status, response headers, response body, provider response id, request id header, or usage data is available.
+
+Timeout investigation found a local transport defect: `--timeout-seconds 120` was stored as `request_timeout_seconds`, but the direct HTTPS transport passed `connect_timeout_seconds` to `HTTPSConnection`; live validation sets that value to 10 seconds. The failed run therefore likely used a 10-second socket timeout while waiting for response headers/body. Offline code now records sanitized lifecycle diagnostics and switches the socket to the requested response timeout after request transmission.
+
+The second authorized synthetic requirements extraction reran the same fictional request with `--timeout-seconds 900` and failed locally with `validation_error: Invalid requirement category.` No additional live request has been run.
+
+The structured-validation investigation found no synthetic inference diagnostic record under `Source/data/xai-live-validation/`; only the successful non-inference connectivity record is present. The exact rejected category, requirement text, provider response id, request id header, response body, usage, and actual cost are not recoverable from local artifacts.
+
+Confirmed root cause: the provider-facing requirements schema duplicated the application contract and allowed unconstrained string values for `category`, `priority`, and `review_status`, while the application domain validator later enforced enumerations from `REQUIREMENT_CATEGORIES`, `PRIORITIES`, and `REVIEW_STATUSES`. The schema also failed to require every durable requirement field expected by local validation, including `minimum_years`, `constraints`, `notes`, and `alternatives`.
+
+Offline correction: `Source/jobfinder/job_requirements.py` now owns the provider-facing requirements response schema derived from the same domain constants used by validation. `Source/jobfinder/ai/xai_provider.py` uses that authoritative schema and converts application validation failures into sanitized provider diagnostics with validation path/rule, response status/id when available, usage, and structured payload for synthetic replay. The original live response was not retained; replay tests use reconstructed synthetic fixtures that represent the confirmed mismatch.
+
+Validation after correction: focused provider/requirements tests ran 32 tests, 32 passed. Full regression ran 178 tests, 178 passed.
+
+The third authorized synthetic requirements extraction completed successfully against the global xAI endpoint with `grok-4.7`. It ran for 26,406 ms and wrote `Source/data/xai-live-validation/20261213T041356Z-synthetic-requirements.json`. The artifact records 1,931 input tokens, 3,893 output tokens, 17 requirements, and an application-estimated cost of $0.02722 using pricing version `xai.docs.2026-12-08`.
+
+The success artifact does not retain HTTP status, provider response id, provider request id/header, provider-returned model id, response completion status, cached tokens, reasoning tokens, total tokens, provider-reported cost, lifecycle stages, or the generated requirement objects. Therefore R5.2B can verify live transport, structured validation, no-tool/no-retry behavior, usage capture, cost estimation, and hostile-instruction warning behavior, but it cannot support a requirement-by-requirement semantic review from local artifacts.
+
+R5.2C is not authorized. The proposed scope is to integrate xAI as an explicit production provider option in the existing Requirements workflow, reuse `provider_execution.py` for background lifecycle and duplicate prevention, preserve human review/approval and staleness rules, show sanitized status/usage/cost, keep production disabled by default, and validate with mocked transports only until a separate live production extraction is authorized.
+
+R5.2C offline implementation adds that integration without enabling live production execution. The Requirements page now shows mock extraction and xAI direct provider controls. Mock remains default. xAI controls are disabled unless app-level activation is explicitly configured; credentials alone do not enable requests. When enabled, a matching authorization phrase enqueues a provider execution job for the exact current description version and returns immediately.
+
+Provider execution uses the existing `provider_execution.py` tables in the board/results SQLite database. Jobs track queued/running/completed/failed/cancelled/interrupted states, operation, provider/model, dependencies, model config fingerprint, sanitized errors, usage, estimated cost, result kind, and result id. Duplicate active requests for the same description/config are blocked, but intentional regeneration after a completed job remains possible.
+
+Successful xAI requirements output is validated by the authoritative domain schema and saved into the normal immutable requirements analysis store. It is not auto-approved. Changing the description still makes prior analyses outdated, and candidate matching still requires a current approved analysis.
+
+Diagnostics now retain richer response metadata when available, and successful synthetic validation artifacts retain the complete fictional structured output for semantic review. Cancellation is local only and does not prove provider-side cancellation or charge avoidance.
+
+R5.2C offline validation passed: focused provider/UI tests ran 59 tests, 59 passed; full regression ran 181 tests, 181 passed.
+
+UI-1 application workspace modernization is inserted before R5.2C live acceptance. R5.2C live validation is paused until human visual acceptance of the redesigned UI.
+
+The results UI remains a single local Python/stdlib HTTP process in `Source/jobfinder/results_ui.py`. UI-1 adds reusable server-rendered components: an application shell, local design CSS, sidebar navigation, job header, job tabs, metric cards, filters, pagination, status pills, and shared table/form styling. No React, Tailwind, CDN dependency, separate frontend server, or new API architecture is used.
+
+The root layout defect was the old fixed multi-column results table. It split title, company, source, location, mode, salary, Description, Requirements, Candidate Match, and Resume actions into separate narrow columns, so long titles and controls wrapped into cramped or overlapping cells. The main workspace now consolidates job title, company, and source into a primary column and moves detailed workflows into a per-job detail workspace.
+
+The modernized job detail workspace has Overview, Description, Requirements, Match, Resume, and Application tabs. Existing Description, Requirements, Candidate Match, and Resume workflows keep their current business logic, immutable versions, dependency hashes, human approval gates, and staleness rules. The Application tab is a future-feature placeholder and does not submit applications.
+
+The Requirements tab preserves R5.2C offline behavior: mock extraction remains available by default, xAI live controls stay disabled unless app-level activation is explicitly configured, provider execution is backgrounded through `provider_execution.py`, duplicate active requests are blocked, cancellation is local, cost/usage information is shown when available, generated analyses require human review, and candidate matching still requires current approved requirements.
+
+UI-1 visual verification used an isolated ignored fixture database under `Source/data/ui1-visual` served at `http://localhost:8766/`. Screenshots were captured for the main workspace, filtered results, overview, description, requirements/provider execution, match, resume, and a narrow viewport. Responsive checks at 1280, 1440, 1920, and 900 pixels found no page-level horizontal scrolling in the fixture.
+
+UI-1 is provisionally accepted from screenshots. UI-1.1 refines the existing UI without replacing the app shell, visual design system, local Python server, provider execution infrastructure, or persistence model.
+
+UI-1.1 fixes the dashboard metric issue by counting current persisted records independently of the workflow badge label. The previous implementation counted only the mutually exclusive requirements workflow status, so an active provider execution could hide a current approved requirements analysis from the dashboard. The cards now count saved jobs, current approved requirements, current match reports, and approved resumes independently.
+
+Saved Jobs labels now use `Find New Jobs` and `Apply Filters`. Job titles link to the job workspace; original-posting access remains available. Location/work-mode duplication is suppressed, salary display is more readable, workflow badges use semantic colors, and filters keep search, sorting, pagination, and page size behavior.
+
+The job workspace keeps the shared header as the source of job title/company/context. Description, Requirements, Match, and Resume tabs use task-specific headings instead of repeating the title/company. UI labels convert internal enum values to readable presentation text without changing stored values.
+
+Overview now shows clickable workflow stages and a recommended next action derived from existing description, requirements, match, resume, and application availability. Application remains a blocked future milestone and does not imply automated applications.
+
+Requirements now prioritizes status, Analyze Requirements, provider/model, estimated cost, execution progress, structured review, and approval. Internal provider ids, endpoint/config, hashes, timestamps, and advanced diagnostics are behind Technical Details. Auto-refresh pauses if form input changed so unsaved edits or authorization input are not discarded.
+
+Candidate Match adds an evidence coverage summary for confirmed evidence, partial evidence, confirmation needed, no supporting evidence, and confirmed gaps. It is still deterministic evidence coverage only, not an ATS score or hiring probability.
+
+Resume now renders the derived Markdown as sanitized HTML and keeps canonical JSON under Advanced Editor. R5.3 structured editing and PDF generation remain out of scope.
+
+UI-1.1 validation passed: focused UI/provider tests ran 63 tests, 63 passed; full regression ran 185 tests, 185 passed. Browser visual verification used isolated fictional data and mocked providers on localhost, with desktop checks at 1280, 1440, and 1920 pixels showing no page-level horizontal scrolling or overlapping-column regression.
+
+UI-1 and UI-1.1 are accepted. UI-1.2 implements a professional dark theme while preserving the accepted workspace layout, navigation, server-rendered Python architecture, provider execution infrastructure, local SQLite persistence, approval requirements, dependency fingerprints, and staleness rules.
+
+Theme architecture now uses semantic CSS custom properties in `Source/jobfinder/results_ui.py`. The shared component CSS references tokens for backgrounds, sidebar, surfaces, text, borders, links, buttons, focus indicators, disabled controls, inputs, tables, status badges, warnings, errors, code/technical details, and resume preview. Light and dark themes use the same components; theme-specific colors are not scattered through rendering functions.
+
+Dark is the default theme. The dark palette follows the GitHub/Cursor/VS Code style reference: `#0D1117` application background, `#010409` sidebar, `#161B22` primary surface, `#1C2128` elevated surface, `#21262D` hover surface, `#30363D` border, `#E6EDF3` primary text, `#9DA7B3` secondary text, `#2563EB` primary action, `#58A6FF` links, `#3FB950` success, `#D29922` warning, and `#F85149` error, with tinted badge backgrounds for readability.
+
+The sidebar contains a compact accessible theme selector for Dark, Light, and System. Changes apply immediately without a reload. The selected preference is stored in browser `localStorage` as `jobfinder.theme` and persists across navigation, refreshes, and browser restarts. System mode follows `prefers-color-scheme`. A small bootstrap script in the page head applies the stored/default preference before CSS renders to avoid a visible incorrect-theme flash.
+
+The application uses `color-scheme` for native controls, visible focus outlines, readable disabled controls, and textual status labels in addition to badge color. The resume preview remains a white document surface with dark text in both themes so it continues to represent an employer-facing document preview; PDF generation and the structured resume editor remain deferred.
+
+The AI settings sidebar entry now anchors to a themed provider configuration panel in Saved Jobs. It shows the xAI requirements provider configuration, disabled-by-default activation state, model, endpoint, reasoning effort, output limit, response timeout, request estimate, and technical details without enabling production provider execution.
+
+UI-1.2 validation used isolated fictional data and mocked providers only. Focused UI tests passed 33 tests; focused UI/provider tests passed 66 tests. Browser checks captured dark-mode screenshots for Saved Jobs, Job Overview, Description, Requirements, Candidate Match, Resume, Resume preview, and AI Settings, plus a light-mode regression screenshot. 1280px, 1440px, and 1920px viewport checks showed no page-level horizontal scrolling or overlapping-column regression. Theme switching, persistence, System preference behavior, disabled provider controls, expanded Technical Details, expanded Advanced Editor, warnings, blockers, long titles, and substantial tables were verified in browser.
+
+R5.2C live UI validation uncovered a CLI activation defect: the existing `ResultsApp(xai_requirements_enabled=True)` switch existed, but the supported `python -m jobfinder.cli ui` path did not expose or pass it. The correction adds a process-local `--enable-xai-requirements` flag to the `ui` command and passes it through `cli.py` -> `serve_results_ui()` -> `ResultsApp()`.
+
+Standard startup remains disabled:
+
+```powershell
+python -m jobfinder.cli ui
+```
+
+Explicit process-local activation:
+
+```powershell
+python -m jobfinder.cli ui --enable-xai-requirements
+```
+
+Stopping the server and restarting without the flag disables live requirements extraction again. The flag does not persist to the database or any configuration file, does not queue provider jobs, does not call xAI, does not consume credits, does not transmit candidate data, and does not enable live resume generation. It only makes the existing xAI requirements controls available in that running UI process.
+
+The individual per-request authorization phrase remains mandatory:
+
+```text
+I authorize one potentially billable xAI requirements extraction request
+```
+
+The live requirements provider configuration remains `xai_direct_responses`, `https://api.x.ai/v1`, `grok-4.7`, reasoning `medium`, output limit `4096`, connect timeout `10` seconds, request timeout `900` seconds, maximum attempts `1`, and estimated threshold `$0.05`.
 
 The local agent's working directory is a temporary folder with that operation's payload only. Documented SDK controls are `tools=[]` and a tool deny list. Prompt text is not a sandbox. R0 must observe those controls on this Windows machine before real career data is sent.
 
@@ -169,6 +289,158 @@ Contact policy remains primary email plus LinkedIn profile and no telephone numb
 Full regression on 2026-12-11: `python -m unittest discover -s tests` ran 121 tests, 121 passed, 0 failed, and 0 skipped.
 
 R1 readiness: the approved next application task is manual job-description acquisition and persistence keyed by normalized application URL, including provenance, acquisition timestamp, content hash, version history, a results-page Description action, review/edit flow, and automated validation. R1 does not require a production AI provider.
+
+### R1 implementation — job description acquisition and persistence
+
+R1 is implemented in the existing standard-library local HTTP server. It does not add a web framework, JavaScript framework, separate backend service, external network request, model provider, or resume generation path.
+
+Database ownership:
+
+- `data/job-board.sqlite3` remains the board/results database and now also owns R1 job-description records.
+- `data/jobfinder.sqlite3` remains the career profile database and is not modified by R1.
+- Existing board rows and refresh behavior are preserved.
+
+Schema additions:
+
+- `job_description_meta` stores the R1 schema version.
+- `job_description_jobs` stores stable job identity, original and normalized application URL, title, company, current version reference, creation timestamp, and update timestamp.
+- `job_description_versions` stores immutable description versions with complete text, acquisition method, source provenance, acquisition timestamp, creation timestamp, version number, and content SHA-256.
+
+Job identity:
+
+- Identity is the SHA-256 of the normalized application URL.
+- URL normalization lowercases scheme and host, removes URL fragments and default ports, rejects credentials and non-HTTP(S) URLs, and preserves path and query parameters.
+- Query parameters are preserved because they may carry requisition identity. R1 does not redesign discovery deduplication.
+
+Versioning and provenance:
+
+- Manual paste is recorded as `manual_paste`.
+- First save creates version 1.
+- Changed content creates a new version.
+- Identical content does not create a duplicate version.
+- Previous versions remain available and the current version is explicitly referenced.
+- Content hashing uses SHA-256 over the stored text after newline normalization and outer whitespace trimming. Meaningful multiline formatting is preserved.
+
+UI workflow:
+
+- Results page: select `Add` or `View / Edit` in the Description column.
+- Description page: confirm company, title, original application link, acquisition method, last saved timestamp, current version, editable multiline text, save action, cancel/return link, and version history.
+- Pasted content is rendered only as escaped plain text. HTML, scripts, and embedded instructions are not executed.
+
+Security controls:
+
+- The server remains local-only by default at `127.0.0.1`.
+- SQL writes use parameterized queries and transactions.
+- State-changing forms use a local form token.
+- Request size and empty descriptions are rejected.
+- Invalid application URLs are rejected.
+- Browser responses do not expose stack traces or database internals for write failures.
+
+Known R1 limitations:
+
+- Manual paste does not prove the pasted description is complete or current.
+- If a job has no valid application URL, R1 cannot create a stable identity and the UI shows an invalid URL state.
+- Existing discovery dedupe still uses company plus title for board rows; R1 prevents description reassignment by using normalized application URL, but it does not recover requisitions already collapsed before R1.
+- Automated retrieval, requirements extraction, matching, resume generation, and provider calls are R2+ work and remain unauthorized.
+
+### R2 implementation — structured requirements extraction and review
+
+R2 is implemented in the existing local results UI and the board/results SQLite database. It does not add a web framework, external service, model provider, network access, or career profile mutation.
+
+Provider-neutral contract:
+
+- Request fields include request id, operation type, schema version, stable job identity, exact job description version id, description content hash, title, company, description text, and timeout.
+- Response fields include request id, schema version, provider id, optional model id, structured requirements, warnings, errors, duration, and usage units.
+- Providers do not access SQLite. The application owns persistence, validation, review, approval, and business rules.
+
+Structured schema:
+
+- Requirement categories cover programming languages, frameworks/libraries, data technologies, cloud, infrastructure/DevOps, architecture/design, testing/quality, security, AI/ML, tools, professional experience, leadership, education, certifications, domain knowledge, responsibilities, employment constraints, and other.
+- Priority values are `required`, `preferred`, `responsibility`, `informational`, and `unclear`.
+- Each requirement stores a stable id, name, original wording, normalized representation, category, priority, source excerpt, optional minimum years, constraints, alternatives, notes, and review status.
+- Alternatives are represented as explicit alternative groups, for example `React | Angular`. This avoids treating `React or Angular` as requiring both.
+- General professional experience is represented separately from technology-specific experience.
+
+Source evidence and validation:
+
+- Every requirement must cite a supporting excerpt from the exact saved job description version.
+- Numeric experience requirements are accepted only when the excerpt contains explicit year evidence.
+- Unsupported excerpts, invalid categories, invalid priorities, invalid review statuses, and invalid experience years are rejected before approval.
+- Source-excerpt validation proves only that text exists in the description, not that the interpretation is semantically correct. Human review remains required.
+
+Mock provider:
+
+- The deterministic mock provider is offline, reproducible, fixture-oriented, and clearly identified as non-production analysis.
+- It supports successful synthetic output plus invalid schema, unsupported evidence, ambiguity, failure, and timeout fixtures.
+- It is not represented as equivalent to a production reasoning model and is intentionally limited for arbitrary real job descriptions.
+
+Persistence and review:
+
+- `job_requirement_meta` records the R2 schema version.
+- `job_requirement_analyses` records immutable analysis versions with description version dependency, provider id, model id, structured requirements, warnings, errors, review status, approval status, approval timestamp, content hash, and creation timestamp.
+- Human edits save a new unapproved analysis version and preserve the original extracted analysis.
+- Approval applies only to the exact analysis version and exact current description version.
+- If the job description changes, previous analyses remain inspectable but become outdated relative to the current description.
+
+UI workflow:
+
+- Use Requirements `Analyze` to run deterministic mock extraction for the current description.
+- Use Requirements `Review` to inspect requirements, source excerpts, categories, priorities, years, alternatives, constraints, and notes.
+- A reviewer can correct fields, remove requirements, add a missing requirement with source evidence, save a revised analysis, and approve a specific analysis version.
+- R2 stops before candidate matching. Approved requirements are prerequisites for future R3 matching but are not fit scores.
+
+### R3 implementation — candidate evidence matching and gap analysis
+
+R3 compares a current approved requirements analysis against existing career profile evidence. It writes match reports to the board/results database and does not modify the career profile, approve evidence, generate resumes, or call AI providers.
+
+Matching prerequisites:
+
+- Stable job identity.
+- Exact job description version and content hash.
+- Exact approved requirements analysis and content hash.
+- Candidate evidence dependency fingerprint.
+- Matching engine version `r3.matching.v1`.
+- Matching configuration version `r3.technology-normalization.v1`.
+
+Evidence eligibility:
+
+- Candidate-confirmed eligible evidence can support confirmed matches.
+- Imported or pending evidence can appear as potential support requiring confirmation but does not count as confirmed coverage.
+- Rejected evidence cannot support a match.
+- Career-wide evidence is not silently attributed to an employer.
+- Unresolved-scope evidence remains confirmation-needed when attribution matters.
+
+Match statuses:
+
+- `confirmed_match`: eligible candidate-confirmed evidence supports the requirement.
+- `partial_match`: some components or duration evidence are supported, but not enough for a full match.
+- `confirmation_needed`: potential evidence exists but requires candidate confirmation or attribution.
+- `no_supporting_evidence`: no matching profile evidence was found.
+- `confirmed_gap`: only rejected or explicit negative evidence matches.
+- `unclear_insufficient_information`: the profile does not contain enough confirmed information to evaluate a constraint.
+- `not_applicable`: reserved for reviewed requirements explicitly marked not applicable.
+
+Technology normalization is conservative and alias-based only. Supported aliases include C#/C Sharp, .NET/dotnet, JavaScript/JS, TypeScript/TS, SQL Server/Microsoft SQL Server/MSSQL, AWS/Amazon Web Services, Azure/Microsoft Azure, Docker, Kubernetes/K8s, Python, SQL, React, React Native, Angular, and AngularJS. Related but non-equivalent technologies remain distinct.
+
+Coverage metrics are reported separately for required, preferred, responsibility, and employment-constraint buckets. Percentages use evaluated requirements in each bucket as the denominator. They are not ATS scores, screening predictions, or hiring probabilities.
+
+R3 persists immutable historical reports in `candidate_match_meta` and `candidate_match_reports`. A report becomes outdated when the current description, approved requirements analysis, relevant evidence fingerprint, engine version, or config version changes.
+
+### R4 implementation — integrity-gated resume generation and version management
+
+R4 creates versioned tailored resumes from current accepted dependencies. It uses deterministic mock generation only and does not call production AI providers.
+
+Generation prerequisites are the current job description version/hash, current approved requirements analysis/hash, current candidate match report/hash, candidate evidence dependency fingerprint, generation schema version `r4.resume.v1`, generation config version `r4.mock-generation.v1`, and integrity validation version `r4.integrity.v1`.
+
+The generation payload is bounded to reviewed requirements, current match results, eligible candidate evidence, evidence ids, confirmed scope, employment inventory, policies, and required schema. Providers receive data and return structured data. No database, filesystem, shell, browser, MCP, credentials, or unrelated candidate records are exposed.
+
+Structured resume JSON is authoritative. Browser preview and Markdown are derived. Resume versions are stored in `tailored_resume_meta` and `tailored_resume_versions`; no per-job Markdown, PDF, or DOCX files are created.
+
+Integrity validation checks schema fields, dependency references, evidence ids, evidence eligibility, employer attribution, employment inventory preservation, employer names, dates, titles, contact policy, unsupported numeric claims, and application-readiness blockers. Deterministic validation catches reference and policy violations but does not prove complete semantic factual accuracy.
+
+Approval is explicit and tied to an exact version/content hash. Versions with blocking integrity errors cannot be approved. Mock-generated resumes remain ineligible for actual application submission and are not application-ready while contact, production provider, and export prerequisites remain unresolved.
+
+R4 does not implement production AI generation, screening, refinement, PDF/DOCX export, contact management, candidate evidence approval, or application submission.
 
 ## Executive summary
 

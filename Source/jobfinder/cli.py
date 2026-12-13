@@ -53,7 +53,11 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     if args.command == "ui":
-        serve_results_ui(output_dir=args.output_dir, port=args.port)
+        serve_results_ui(
+            output_dir=args.output_dir,
+            port=args.port,
+            xai_requirements_enabled=args.enable_xai_requirements,
+        )
         return
 
     parser.print_help()
@@ -157,6 +161,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ui.add_argument("--output-dir", type=Path, help="Root Job Database directory.")
     ui.add_argument("--port", type=int, default=8765, help="Local port. Defaults to 8765.")
+    ui.add_argument(
+        "--enable-xai-requirements",
+        action="store_true",
+        help=(
+            "Enable live xAI requirements extraction for this UI process. "
+            "Still requires per-request authorization in the Requirements workflow."
+        ),
+    )
 
     register_profile_commands(subparsers)
     return parser
